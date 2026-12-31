@@ -66,8 +66,11 @@ func prepare(i instance.Instance) (*exec.Cmd, string, error) {
 		}
 	}
 	// update with validate may have replaced the links; LinkTo is a no-op when
-	// they're fine. Before the commit, so it includes the port gsm sets.
+	// they're fine. Before the commit, so it includes the keys gsm sets.
 	if err := linkData(i, g); err != nil {
+		return nil, "", err
+	}
+	if err := setWorld(i, g); err != nil {
 		return nil, "", err
 	}
 	repo, err := gitrepo.Init(i.Dir)

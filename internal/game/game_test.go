@@ -1,9 +1,11 @@
 package game
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -110,6 +112,23 @@ func validate(g Game) error {
 		if l.Wine && goos == "windows" {
 			return errors.New("windows runs Windows servers natively, not through Wine")
 		}
+		names := map[string]bool{path.Base(l.ConfigFile): true}
+		for _, f := range l.LinkFiles {
+			if err := relPath(goos+" link file", f); err != nil {
+				return err
+			}
+			if !l.HomeSaves && within(f, l.SavesDir) || l.ConfigDir != "" && within(f, l.ConfigDir) {
+				return fmt.Errorf("%s link file %q is inside a path that gets linked to user data", goos, f)
+			}
+			if n := path.Base(f); names[n] {
+				return fmt.Errorf("%s: two files would be config/%s", goos, n)
+			} else {
+				names[n] = true
+			}
+		}
+		if g.World != nil && l.ConfigFile == "" {
+			return fmt.Errorf("%s has world keys but no config file", goos)
+		}
 		if g.DefaultConfig != "" && l.ConfigFile != "" {
 			return fmt.Errorf("%s: a default config can only seed a config dir; a config file is created by gsm or the server", goos)
 		}
@@ -124,12 +143,39 @@ func validate(g Game) error {
 			return fmt.Errorf("%s: the port reaches the server neither through {port} nor a config port key", goos)
 		}
 	}
+	if g.DefaultConfig != "" && g.ConfigText != "" {
+		return errors.New("a default config and a config text would be the same file")
+	}
+	if g.ConfigText != "" && g.DefaultConfigName == "" {
+		for _, goos := range g.Platforms() {
+			if g.Launch[goos].ConfigDir != "" {
+				return fmt.Errorf("%s: a config text for a config dir needs a file name", goos)
+			}
+		}
+	}
+	if g.DefaultConfigName != "" {
+		if n := g.DefaultConfigName; !fs.ValidPath(n) || n == "." || strings.ContainsAny(n, `/\:`) {
+			return fmt.Errorf("default config name %q must be a file name", n)
+		}
+	}
 	if g.DefaultConfig != "" {
 		if err := relPath("default config", g.DefaultConfig); err != nil {
 			return err
 		}
-		if n := g.DefaultConfigName; !fs.ValidPath(n) || n == "." || strings.ContainsAny(n, `/\:`) {
-			return fmt.Errorf("default config name %q must be a file name", n)
+	}
+	if g.World != nil {
+		// gsm reads these from the file on the first start, so its text must have them.
+		var cfg map[string]string
+		if err := json.Unmarshal([]byte(g.ConfigText), &cfg); err != nil {
+			return fmt.Errorf("world keys need a config text of JSON strings: %v", err)
+		}
+		for _, k := range []string{g.World.New, g.World.Load, g.World.Session, g.World.Save} {
+			if cfg[k] == "" {
+				return fmt.Errorf("config text has no world key %q", k)
+			}
+		}
+		if n := g.World.SaveFile; relPath("save file", n) != nil || path.Base(n) != n || cfg[g.World.Save] != n {
+			return fmt.Errorf("world save file %q must be a file name, and the one in the config text", n)
 		}
 	}
 	if g.DefaultPort < 1 || g.DefaultPort > 65535 {
@@ -227,6 +273,23 @@ func TestValidateCatchesMistakes(t *testing.T) {
 		{"neither through {port}", func(g *Game) { g.Args = []string{"-players={players}"} }},
 		{"must be a file name", func(g *Game) { g.DefaultConfigName = "a/b.ini" }},
 		{"must be a file name", func(g *Game) { g.DefaultConfigName = ".." }},
+		{"must be a relative path", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"../p"}, SavesDir: "s"})},
+		{"linked to user data", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"s/p"}, SavesDir: "s"})},
+		{"two files would be", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"a/c.json"}, SavesDir: "s"})},
+		{"but no config file", func(g *Game) { g.World = StarRupture.World }},
+		{"would be the same file", func(g *Game) { g.ConfigText = "x" }},
+		{"needs a file name", func(g *Game) { g.DefaultConfig, g.DefaultConfigName, g.ConfigText = "", "", "x" }},
+		{"no world key", func(g *Game) {
+			*g = StarRupture
+			g.World = &WorldKeys{New: "nope", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName"}
+		}},
+		{"must be a file name, and", func(g *Game) {
+			*g = StarRupture
+			w := *g.World
+			w.SaveFile = "Other.sav"
+			g.World = &w
+		}},
+		{"of JSON strings", func(g *Game) { *g = StarRupture; g.ConfigText = "" }},
 		{"positive number", func(g *Game) { g.SteamAppID = "-5" }},
 		{"bad name", func(g *Game) { g.Name = "Pal World" }},
 	} {
@@ -290,5 +353,20 @@ func TestSatisfactory(t *testing.T) {
 	}
 	if got := g.SetKeys(); !slices.Equal(got, []string{"players"}) {
 		t.Fatalf("SetKeys = %v, want [players]: the reliable port follows the port", got)
+	}
+}
+
+func TestStarRupture(t *testing.T) {
+	g, err := Get("starrupture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Supports("darwin") || !g.Launch["linux"].Wine || g.Launch["windows"].Wine || g.InstallPlatform("linux") != "windows" {
+		t.Fatalf("launch: %+v", g.Launch)
+	}
+	// The remote management has no password, so it must stay off.
+	args, err := g.RenderArgs(map[string]string{"port": "7778"})
+	if err != nil || !slices.Equal(args, []string{"-Log", "-Port=7778", "-RCWebControlDisable", "-RCWebInterfaceDisable"}) {
+		t.Fatalf("args %v, %v", args, err)
 	}
 }

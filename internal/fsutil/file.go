@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 )
 
 // LinkFileTo makes path a symlink to the file target, with LinkTo's rules
@@ -70,21 +69,24 @@ func LinkFileTo(path, target string) error {
 	return nil
 }
 
-// SetJSONNumber sets the top-level key in the JSON object file at path to n,
-// changing only that value's bytes so the rest of the file, formatting
+// SetJSON sets the top-level key in the JSON object file at path to v, a
+// number or string, changing only that value's bytes so the rest of the file, formatting
 // included, stays as it was. A missing file is created holding just the
 // key; an invalid one is an error and left alone.
-func SetJSONNumber(path, key string, n int) error {
-	num := []byte(strconv.Itoa(n))
+func SetJSON(path, key string, v any) error {
+	val, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		k, _ := json.Marshal(key)
-		return WriteAtomic(path, fmt.Appendf(nil, "{\n  %s: %s\n}\n", k, num), 0o644)
+		return WriteAtomic(path, fmt.Appendf(nil, "{\n  %s: %s\n}\n", k, val), 0o644)
 	}
 	if err != nil {
 		return err
 	}
-	out, err := setTopLevel(b, key, num)
+	out, err := setTopLevel(b, key, val)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

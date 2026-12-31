@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
@@ -23,8 +24,8 @@ const (
 
 // fakeSteamcmd handles "[+@sSteamCmdForcePlatformType P] +force_install_dir
 // DIR ... +app_update ID validate" like steamcmd: it lays out a
-// Palworld- or Satisfactory-shaped Linux install or an Enshrouded-shaped
-// Windows one, whose build is $GSM_TEST_BUILD (default 100). It refuses the
+// Palworld- or Satisfactory-shaped Linux install or an Enshrouded- or
+// StarRupture-shaped Windows one, whose build is $GSM_TEST_BUILD (default 100). It refuses the
 // wrong platform for any of them, so a gsm that asks for the wrong build
 // fails the test. With
 // $GSM_TEST_CLOBBER set it first replaces Palworld's saves link with a real
@@ -103,6 +104,11 @@ func fakeSteamcmd(args []string) int {
 			"steamapps/appmanifest_2278520.acf": manifest,
 			"enshrouded_server.exe":             "MZ fake Windows server", // run through the wine shim
 		}
+	case app == "3809400" && platform == "windows":
+		files = map[string]string{
+			"steamapps/appmanifest_3809400.acf":                                  manifest,
+			"StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe": "MZ fake Windows server",
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "fake steamcmd: no build of app %q for platform %q\n", app, platform)
 		return 1
@@ -134,6 +140,9 @@ func fakeServer() int {
 	if os.Getenv("GSM_TEST_CRASH") != "" {
 		fmt.Fprintln(os.Stderr, "fake server: fatal error: cannot bind the port")
 		return 3
+	}
+	if os.Getenv("GSM_TEST_GAME") == "starrupture" {
+		return fakeStarRupture()
 	}
 	save := filepath.Join("Pal", "Saved", "SaveGames", World, "Level.sav")
 	stop := make(chan os.Signal, 1)
@@ -176,6 +185,54 @@ func fakeServer() int {
 				return 0
 			}
 			os.WriteFile(save, []byte(fmt.Sprintf("tick %d\n", n)), 0o644)
+		}
+	}
+}
+
+// fakeStarRupture creates or loads a world as DSSettings.txt says, refusing
+// what the real server refuses, and rewrites the save every 100 ms as if
+// players were on, adding one line per run. Like the real one it leaves the
+// saves alone when it has no world, and SIGINT ends it without a save.
+func fakeStarRupture() int {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt)
+	os.WriteFile("Password.json", []byte("encrypted"), 0o644)
+	var cfg map[string]string
+	b, err := os.ReadFile("DSSettings.txt")
+	if err == nil {
+		err = json.Unmarshal(b, &cfg)
+	}
+	session := filepath.Join("StarRupture", "Saved", "SaveGames", cfg["SessionName"])
+	save := filepath.Join(session, "AutoSave0.sav") // written whatever SaveGameName says
+	var world []byte
+	switch _, serr := os.Stat(session); {
+	case err != nil:
+		fmt.Println("lobby:", err)
+	case cfg["StartNewGame"] == "true" && serr == nil:
+		fmt.Println("lobby: Session already exist")
+	case cfg["StartNewGame"] == "true":
+		fmt.Println("created world", cfg["SessionName"])
+		world = []byte("new world\n")
+		os.MkdirAll(session, 0o755)
+	case cfg["LoadSavedGame"] == "true":
+		if world, err = os.ReadFile(filepath.Join(session, cfg["SaveGameName"])); err != nil {
+			fmt.Println("lobby: Save game doesn't exists")
+		} else {
+			fmt.Println("loaded world", cfg["SessionName"])
+			world = append(world, "loaded\n"...)
+		}
+	}
+	giveUp := time.After(2 * time.Minute)
+	for {
+		if world != nil {
+			os.WriteFile(save, world, 0o644)
+		}
+		select {
+		case <-giveUp:
+			return 1
+		case <-stop:
+			return 0
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }

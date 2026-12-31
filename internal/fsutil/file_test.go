@@ -80,10 +80,10 @@ func TestLinkFileTo(t *testing.T) {
 	})
 }
 
-func TestSetJSONNumber(t *testing.T) {
+func TestSetJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "game.json")
 	// Missing: created with just the key.
-	if err := SetJSONNumber(path, "queryPort", 15637); err != nil {
+	if err := SetJSON(path, "queryPort", 15637); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, path); got != "{\n  \"queryPort\": 15637\n}\n" {
@@ -105,7 +105,7 @@ func TestSetJSONNumber(t *testing.T) {
 		{"\xef\xbb\xbf{\"queryPort\": 1}", "\xef\xbb\xbf{\"queryPort\": 15700}"},
 	} {
 		write(t, path, c.in)
-		if err := SetJSONNumber(path, "queryPort", 15700); err != nil {
+		if err := SetJSON(path, "queryPort", 15700); err != nil {
 			t.Fatal(err)
 		}
 		if got := read(t, path); got != c.want {
@@ -115,7 +115,7 @@ func TestSetJSONNumber(t *testing.T) {
 	// Invalid: error naming the file, file untouched.
 	for _, bad := range []string{`{"queryPort": 1,}`, `[1]`, ``, `null`, `"x"`} {
 		write(t, path, bad)
-		if err := SetJSONNumber(path, "queryPort", 15700); err == nil || !strings.Contains(err.Error(), path) {
+		if err := SetJSON(path, "queryPort", 15700); err == nil || !strings.Contains(err.Error(), path) {
 			t.Errorf("%q: err = %v", bad, err)
 		}
 		if read(t, path) != bad {
