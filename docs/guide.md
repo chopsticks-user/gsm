@@ -2,7 +2,7 @@
 
 This guide follows one user from an empty machine to two running Palworld servers, with snapshots, a restore and an update, showing each command's output and what it does. For how each step works underneath, follow the links to [architecture.md](architecture.md).
 
-gsm currently supports Palworld (Linux, Windows) and Enshrouded (Linux through Wine, Windows; see [Enshrouded](#enshrouded)). It implements `doctor`, `game`, `create`, `list`, `start`, `stop`, `restart`, `run`, `status`, `logs`, `update`, `config diff|log|commit`, `save snapshot|list|restore`, `version` and the `playit` addon. What's planned is in [roadmap.md](roadmap.md).
+gsm currently supports Palworld (Linux, Windows), Enshrouded (Linux through Wine, Windows; see [Enshrouded](#enshrouded)) and Satisfactory (Linux, Windows; see [Satisfactory](#satisfactory)). It implements `doctor`, `game`, `create`, `list`, `start`, `stop`, `restart`, `run`, `status`, `logs`, `update`, `config diff|log|commit`, `save snapshot|list|restore`, `version` and the `playit` addon. What's planned is in [roadmap.md](roadmap.md).
 
 ## Step 0: Get gsm
 
@@ -54,8 +54,10 @@ ok       steamclient.so (/home/you/.local/share/Steam/linux64/steamclient.so)
 
 ```
 $ gsm game list
-GAME      TITLE     PLATFORMS
-palworld  Palworld  linux, windows
+GAME          TITLE         PLATFORMS
+palworld      Palworld      linux, windows
+enshrouded    Enshrouded    linux, windows
+satisfactory  Satisfactory  linux, windows
 
 $ gsm game show palworld
 name:          palworld
@@ -68,7 +70,7 @@ settings:      players (set with --set k=v); port with --port
 stop timeout:  30s
 ```
 
-`settings` lists what an instance can set at `create`. Some games show more: `config file` and `port key` for a server configured by one JSON file (gsm sets the port in it), `runs through: Wine` for a Windows-only server on Linux, and `stop signal` when it isn't SIGTERM. Games are built into gsm ([Games](architecture.md#games)); Palworld ships no macOS server, so `create palworld` refuses on macOS.
+`settings` lists what an instance can set at `create`. Some games show more: `ports used` for a server that needs more than one, `config file` and `port key` for a server configured by one JSON file (gsm sets the port in it), `runs through: Wine` for a Windows-only server on Linux, and `stop signal` when it isn't SIGTERM. Games are built into gsm ([Games](architecture.md#games)); Palworld ships no macOS server, so `create palworld` refuses on macOS.
 
 ## Step 3: Create an instance
 
@@ -240,11 +242,12 @@ main: added addon playit
 
 ## Moving an instance to another machine
 
-There is no command for this yet: `gsm recover` ([#14](https://github.com/chopsticks-user/gsm/issues/14)) will replace these steps. Until then, copy the instance by hand. Everything it needs is under `$GSM_HOME` (shown by `gsm doctor`), and the server install and Wine prefix are left behind because `update` rebuilds them. On the old machine, from `$GSM_HOME`:
+There is no command for this yet: `gsm recover` ([#14](https://github.com/chopsticks-user/gsm/issues/14)) will replace these steps. Until then, copy the instance by hand. Everything it needs is under `$GSM_HOME` (shown by `gsm doctor`), and the server install, Wine prefix and home folder are left behind because gsm rebuilds them. On the old machine, from `$GSM_HOME`:
 
 ```
 $ gsm stop main
 $ tar czf main.tgz --exclude=instances/main/server --exclude=instances/main/wine \
+    --exclude=instances/main/home \
     instances/main store/objects store/snapshots/main
 ```
 
@@ -262,7 +265,7 @@ $ gsm start main
 Until `update` has run, `start` stops with `server not installed; run: gsm update main`. `update` installs the server and links `config/` and `saves/` into it, and `save list main` shows the old machine's snapshots.
 
 - **An existing `$GSM_HOME`** is fine: snapshot objects are named by their content, so merging them can't clash, and `--keep-old-files` leaves the existing files alone. The new machine must not already have an instance with the same name.
-- **Ports** are not checked against the new machine's instances. If another instance there uses the same port, change `port` in `instance.toml` before starting.
+- **Ports** are not checked against the new machine's instances. If another instance there uses the same port, change `port` in `instance.toml` before starting (for Satisfactory, also rename its settings file: [Satisfactory](#satisfactory)).
 - **The playit env file** (`~/.config/playit/env`) is outside `$GSM_HOME`; copy it yourself if the instance uses the addon.
 - **Across OSes** snapshots and config work as they are. On Windows, use the built-in `tar` from the `%LOCALAPPDATA%\gsm` folder, and see [Enshrouded](#enshrouded) for the file symlink it needs.
 
@@ -276,6 +279,19 @@ Everything above works the same for Enshrouded (`gsm create enshrouded <name>`);
 - **Passwords in config history.** On its first start the server fills the file in, including random passwords for its user groups, and gsm commits it on the next start. Treat the config repo as secret ([Known limitations](design.md#known-limitations)).
 - **Stopping.** gsm stops it with SIGINT, which makes it save on the way out (SIGTERM would kill Wine without saving).
 - **Windows.** The server runs natively and passes the smoke test on a Windows Server CI runner, where gsm stops it with Ctrl+Break and it saves on the way out. It needs file symlinks for its config file, so on a desktop turn on Developer Mode or run gsm as admin.
+
+## Satisfactory
+
+`gsm create satisfactory <name>` works like the walkthrough above, on Linux and Windows; these are the differences.
+
+- **Claim the server after the first start.** gsm starts an empty, unclaimed server. In the game, open Server Manager from the main menu, add the server by address and port, set its name and an admin password, and create or upload a world there. Until you do, anyone who can reach the server can claim it, so claim it before you open its ports to the internet.
+- **Two ports.** The server needs the instance's port (default 7777, UDP and TCP) and a second one for reliable messages, always the instance's port + 1111 (default 8888, TCP). `create` prints both and picks a pair no other instance uses. Open or forward all of them: UDP and TCP on the first, TCP on the second. If another program holds the first port, the server quietly takes the next one and gsm still shows the old one; if the second is taken, it exits and `gsm logs` says why.
+- **Saves.** The server saves in its user's home folder, so gsm gives each instance its own, `instances/<name>/home/`, and links the save folder in it to `saves/`. `saves/server/` has the worlds, `saves/blueprints/` the blueprints, and `ServerSettings.<port>.sav` the server's name, passwords and which world to load. Satisfactory saves of your own on the same machine are never touched. `home/` itself holds only caches and that link, so it needs no backup.
+- **Changing the port** in `instance.toml` makes the server look unclaimed, because its settings file is named after the port. Rename `saves/ServerSettings.<old port>.sav` to the new port while the server is stopped, and again after restoring a snapshot from before the change.
+- **Stopping doesn't save.** The server keeps only its last autosave (every 5 minutes unless you change it in Server Manager, and when a player leaves). To keep everything, have the players leave or save from Server Manager before `gsm stop`. On Windows the server hangs while exiting, so `gsm stop` waits 10 s and then reports `did not exit in time, killed`; that is expected and loses nothing more.
+- **Config.** `config/` has the server's `.ini` files, written when it first runs. Edit them only while it's stopped: it rewrites them on exit. Most settings are in the game's Server Manager instead.
+- **Player limit.** 4 by default. Choose another at `create` with `--set players=8`, or later with `players = "8"` under `[settings]` in `instance.toml`. `MaxPlayers` in `config/Game.ini`, which other guides use, doesn't last: the server deletes that file when it exits.
+- **Download size.** About 3 GB per instance on Linux and 15 GB on Windows.
 
 ## Command reference
 

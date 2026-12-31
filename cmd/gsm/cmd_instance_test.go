@@ -89,3 +89,29 @@ func TestLaunchCommand(t *testing.T) {
 		}
 	}
 }
+
+// A game that saves in its user's home: linkData links saves/ into the
+// instance's own home folder, and again after that folder is deleted.
+func TestLinkDataHomeSaves(t *testing.T) {
+	g := game.Game{Launch: map[string]game.Launch{runtime.GOOS: {Command: "srv", ConfigDir: "cfg", SavesDir: "data/saves", HomeSaves: true}}}
+	inst := instance.Instance{Name: "main", Dir: t.TempDir()}
+	if err := linkData(inst, g); err != nil {
+		t.Fatal(err)
+	}
+	world := filepath.Join(inst.SavesDir(), "world.sav")
+	if err := os.WriteFile(filepath.Join(inst.HomeDir(), "data", "saves", "world.sav"), []byte("w"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(world); err != nil {
+		t.Fatal("a save in the home folder is not in saves/:", err)
+	}
+	if err := os.RemoveAll(inst.HomeDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkData(inst, g); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(inst.HomeDir(), "data", "saves", "world.sav")); err != nil || string(b) != "w" {
+		t.Fatalf("after deleting the home folder: %q, %v", b, err)
+	}
+}

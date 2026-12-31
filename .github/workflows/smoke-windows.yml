@@ -1,8 +1,8 @@
 name: Smoke (Windows)
 
 # The real-server smoke tests on Windows: the same scripts as on Linux, run
-# with Git Bash against native Palworld and Enshrouded servers. They download
-# 5 to 15 GB per game, so they run by hand before a release, not on every PR
+# with Git Bash against each game's native server. They download
+# 5 to 30 GB per game, so they run by hand before a release, not on every PR
 # (and on PRs that change this workflow, the smoke scripts, or the code that
 # installs, launches and stops servers).
 on:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [palworld, enshrouded]
+        game: [palworld, enshrouded, satisfactory]
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:

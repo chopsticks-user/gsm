@@ -93,21 +93,28 @@ func validate(g Game) error {
 				return err
 			}
 		}
-		// Both are replaced by links to user data, so they must not overlap.
-		if within(config, l.SavesDir) || within(l.SavesDir, config) {
+		// Both are replaced by links to user data, so they must not overlap,
+		// unless the saves are in the server's home folder, not the install.
+		if !l.HomeSaves && (within(config, l.SavesDir) || within(l.SavesDir, config)) {
 			return fmt.Errorf("%s %s %q and saves dir %q overlap", goos, what, config, l.SavesDir)
 		}
-		if g.DefaultConfig != "" && (within(g.DefaultConfig, config) || within(g.DefaultConfig, l.SavesDir)) {
+		if g.DefaultConfig != "" && (within(g.DefaultConfig, config) || !l.HomeSaves && within(g.DefaultConfig, l.SavesDir)) {
 			return fmt.Errorf("default config %q is inside a path that gets linked to user data", g.DefaultConfig)
 		}
 		if l.Wine && g.StopSignal == 0 {
 			return fmt.Errorf("%s: a Wine launch needs a stop signal: SIGTERM kills Wine without letting the server save", goos)
+		}
+		if l.Wine && l.HomeSaves {
+			return fmt.Errorf("%s: Wine ignores the home folder gsm sets, so instances would share saves", goos)
 		}
 		if l.Wine && goos == "windows" {
 			return errors.New("windows runs Windows servers natively, not through Wine")
 		}
 		if g.DefaultConfig != "" && l.ConfigFile != "" {
 			return fmt.Errorf("%s: a default config can only seed a config dir; a config file is created by gsm or the server", goos)
+		}
+		if g.StopWait(goos) <= 0 {
+			return fmt.Errorf("%s: stop timeout must be positive", goos)
 		}
 		if g.ConfigPortKey != "" && l.ConfigFile == "" {
 			return fmt.Errorf("%s has a config port key but no config file", goos)
@@ -128,8 +135,16 @@ func validate(g Game) error {
 	if g.DefaultPort < 1 || g.DefaultPort > 65535 {
 		return fmt.Errorf("default port %d out of range", g.DefaultPort)
 	}
-	if g.StopTimeout <= 0 {
-		return errors.New("stop timeout must be positive")
+	for k, off := range g.ExtraPorts {
+		if !slices.Contains(keys, k) || k == "port" {
+			return fmt.Errorf("extra port %q is not a placeholder in args", k)
+		}
+		if _, ok := g.Defaults[k]; ok {
+			return fmt.Errorf("extra port %q has a default too", k)
+		}
+		if p := g.DefaultPort + off; off == 0 || p < 1 || p > 65535 {
+			return fmt.Errorf("extra port %q at %+d from the port is out of range or the port itself", k, off)
+		}
 	}
 	for _, a := range g.Args {
 		// A brace left after removing valid placeholders is one RenderArgs would pass through.
@@ -138,7 +153,8 @@ func validate(g Game) error {
 		}
 	}
 	for _, k := range keys {
-		if _, ok := g.Defaults[k]; !ok && k != "port" {
+		_, extra := g.ExtraPorts[k]
+		if _, ok := g.Defaults[k]; !ok && !extra && k != "port" {
 			return fmt.Errorf("placeholder {%s} has no default", k)
 		}
 	}
@@ -198,6 +214,14 @@ func TestValidateCatchesMistakes(t *testing.T) {
 			g.StopSignal = syscall.SIGINT
 			g.Launch = map[string]Launch{"windows": {Command: "x.exe", ConfigDir: "c", SavesDir: "s", Wine: true}}
 		}},
+		{"would share saves", func(g *Game) {
+			g.StopSignal = syscall.SIGINT
+			g.Launch = map[string]Launch{"linux": {Command: "x.exe", ConfigDir: "c", SavesDir: "s", Wine: true, HomeSaves: true}}
+		}},
+		{`extra port "x" is not a placeholder`, func(g *Game) { g.ExtraPorts = map[string]int{"x": 1} }},
+		{"has a default too", func(g *Game) { g.ExtraPorts = map[string]int{"players": 1} }},
+		{"or the port itself", func(g *Game) { g.Args, g.ExtraPorts = append(slices.Clone(g.Args), "{x}"), map[string]int{"x": 0} }},
+		{"out of range", func(g *Game) { g.Args, g.ExtraPorts = append(slices.Clone(g.Args), "{x}"), map[string]int{"x": 60000} }},
 		{"needs a stop signal", launch("linux", Launch{Command: "x.exe", ConfigDir: "c", SavesDir: "s", Wine: true})},
 		{"only seed a config dir", launch("linux", Launch{Command: "x", ConfigFile: "c.json", SavesDir: "s"})},
 		{"neither through {port}", func(g *Game) { g.Args = []string{"-players={players}"} }},
@@ -247,5 +271,24 @@ func TestEnshrouded(t *testing.T) {
 	}
 	if args, err := g.RenderArgs(map[string]string{"port": "15637"}); err != nil || len(args) != 0 {
 		t.Fatalf("args %v, %v", args, err)
+	}
+}
+
+func TestSatisfactory(t *testing.T) {
+	g, err := Get("satisfactory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Supports("darwin") || !g.Launch["linux"].HomeSaves || !g.Launch["windows"].HomeSaves || g.InstallPlatform("linux") != "" {
+		t.Fatalf("launch: %+v", g.Launch)
+	}
+	if l, w := g.StopWait("linux"), g.StopWait("windows"); l != 60*time.Second || w != 10*time.Second {
+		t.Fatalf("stop waits %s on Linux, %s on Windows", l, w)
+	}
+	if got := g.Ports(7777); !slices.Equal(got, []int{7777, 8888}) {
+		t.Fatalf("ports %v", got)
+	}
+	if got := g.SetKeys(); !slices.Equal(got, []string{"players"}) {
+		t.Fatalf("SetKeys = %v, want [players]: the reliable port follows the port", got)
 	}
 }

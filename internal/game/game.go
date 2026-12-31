@@ -22,9 +22,15 @@ type Launch struct {
 	// ConfigDir or ConfigFile, not both.
 	ConfigFile string
 	SavesDir   string // where the server writes its saves
+	// HomeSaves makes SavesDir relative to the home folder of the user running
+	// the server, for servers that save there. gsm gives each instance a home
+	// folder of its own, so instances don't share saves.
+	HomeSaves bool
 	// Wine runs Command, a Windows server, through Wine, and installs the
 	// game's Windows build. For games without a server for this OS.
 	Wine bool
+	// StopTimeout replaces the game's on this OS; zero keeps the game's.
+	StopTimeout time.Duration
 }
 
 type Game struct {
@@ -34,6 +40,9 @@ type Game struct {
 	Launch      map[string]Launch // keyed by GOOS
 	Args        []string          // each element may contain {placeholders}
 	DefaultPort int
+	// ExtraPorts are the further ports the server listens on, as offsets from
+	// the instance's port, keyed by the Args placeholder that passes each one.
+	ExtraPorts  map[string]int
 	Defaults    map[string]string // default values for Args placeholders
 	StopTimeout time.Duration
 	// StopSignal asks the server to shut down; zero means SIGTERM. Windows
@@ -101,15 +110,26 @@ func (g Game) Placeholders() []string {
 }
 
 // SetKeys lists the names usable with create --set: every placeholder except
-// port, which has its own flag.
+// port, which has its own flag, and the extra ports, which follow from it.
 func (g Game) SetKeys() []string {
 	var ks []string
 	for _, k := range g.Placeholders() {
-		if k != "port" {
+		if _, extra := g.ExtraPorts[k]; k != "port" && !extra {
 			ks = append(ks, k)
 		}
 	}
 	return ks
+}
+
+// Ports lists every port a server on port listens on: port, then the extra
+// ports in ascending order.
+func (g Game) Ports(port int) []int {
+	ps := []int{port}
+	for _, off := range g.ExtraPorts {
+		ps = append(ps, port+off)
+	}
+	slices.Sort(ps[1:])
+	return ps
 }
 
 var Palworld = Game{
@@ -148,7 +168,34 @@ var Enshrouded = Game{
 	StopSignal:    syscall.SIGINT,
 }
 
-var all = []Game{Palworld, Enshrouded}
+// Satisfactory saves in the user's home folder, not in the install, and needs
+// a second port for its reliable messages, which must be free or it doesn't
+// start. On Linux it exits cleanly on SIGINT, after 15 s while a world loads;
+// on Windows it hangs on the way out and has to be killed. It saves on neither.
+var Satisfactory = Game{
+	Name:       "satisfactory",
+	Title:      "Satisfactory",
+	SteamAppID: "1690800",
+	Launch: map[string]Launch{
+		"linux": {Command: "FactoryServer.sh", ConfigDir: "FactoryGame/Saved/Config/LinuxServer", SavesDir: ".config/Epic/FactoryGame/Saved/SaveGames", HomeSaves: true},
+		// The server itself, not the FactoryServer.exe launcher, as for Palworld.
+		"windows": {Command: "Engine/Binaries/Win64/FactoryServer-Win64-Shipping-Cmd.exe", ConfigDir: "FactoryGame/Saved/Config/WindowsServer", SavesDir: "AppData/Local/FactoryGame/Saved/SaveGames", HomeSaves: true,
+			// Ctrl+Break ends all but one of its threads within 2 s, and that one spins forever.
+			StopTimeout: 10 * time.Second},
+	},
+	// FactoryGame names the project for the Windows exe; FactoryServer.sh adds
+	// it too, and the server accepts it twice. The player limit goes on the
+	// command line because the server deletes config/Game.ini when it exits.
+	Args: []string{"FactoryGame", "-Port={port}", "-ReliablePort={reliable_port}",
+		"-ini:Game:[/Script/Engine.GameSession]:MaxPlayers={players}", "-log", "-unattended"},
+	DefaultPort: 7777,
+	ExtraPorts:  map[string]int{"reliable_port": 1111}, // 8888, its default
+	Defaults:    map[string]string{"players": "4"},
+	StopTimeout: 60 * time.Second,
+	StopSignal:  syscall.SIGINT,
+}
+
+var all = []Game{Palworld, Enshrouded, Satisfactory}
 
 func All() []Game { return all }
 
@@ -167,6 +214,14 @@ func (g Game) Signal() syscall.Signal {
 		return syscall.SIGTERM
 	}
 	return g.StopSignal
+}
+
+// StopWait is how long the server on goos gets to shut down before it is killed.
+func (g Game) StopWait(goos string) time.Duration {
+	if t := g.Launch[goos].StopTimeout; t != 0 {
+		return t
+	}
+	return g.StopTimeout
 }
 
 // InstallPlatform is the steamcmd platform to force on goos: Windows for a

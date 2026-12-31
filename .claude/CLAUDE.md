@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-`gsm` is a cross-platform (Linux, Windows, macOS) CLI for managing self-hosted game servers: several named instances per game, git-tracked configs and deduplicated save snapshots, with no daemon. Games so far: Palworld and Enshrouded (through Wine on Linux). `scripts/palworld.sh` is the NixOS-only Bash script gsm grew out of, kept for reference.
+`gsm` is a cross-platform (Linux, Windows, macOS) CLI for managing self-hosted game servers: several named instances per game, git-tracked configs and deduplicated save snapshots, with no daemon. Games so far: Palworld, Enshrouded (through Wine on Linux) and Satisfactory. `scripts/palworld.sh` is the NixOS-only Bash script gsm grew out of, kept for reference.
 
 ## Docs
 
@@ -41,7 +41,7 @@ Go is not installed globally; use the flake's dev shell (details in `docs/develo
 - Test: `nix develop -c go test -race ./...`
 - Coverage of `cmd/` and `internal/` by every test, the suites' gsm processes included, into `build/coverage/`: `nix develop -c just coverage`
 - Verify (scripts syntax, gofmt, go vet for Linux/Windows/macOS, race tests including the suites in `tests/`; CI runs the same): `nix develop -c scripts/verify.sh`
-- Smoke tests against the real servers (run before a release): `nix develop -c scripts/smoke-palworld.sh` (5 GB download) and `nix develop -c scripts/smoke-enshrouded.sh` (2 x 7.6 GB, needs wine)
+- Smoke tests against the real servers (run before a release): `nix develop -c scripts/smoke-palworld.sh` (5 GB download) , `nix develop -c scripts/smoke-enshrouded.sh` (2 x 7.6 GB, needs wine) and `nix develop -c scripts/smoke-satisfactory.sh` (2 x 3 GB)
 - Vulnerability scan (CI runs it for Linux, Windows and macOS; needs the network): `nix develop -c govulncheck -test ./...`
 - After changing Go dependencies, run `scripts/update-vendorhash.sh` (the Nix package's `vendorHash`; CI fixes it on Dependabot PRs)
 - A stdlib vulnerability or a Dependabot `go` bump that fails CI is fixed by `nix flake update` (Dependabot doesn't update `flake.lock`)
