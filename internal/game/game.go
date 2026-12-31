@@ -21,7 +21,10 @@ type Launch struct {
 	// keep their config in one file instead of a folder. A launch has
 	// ConfigDir or ConfigFile, not both.
 	ConfigFile string
-	SavesDir   string // where the server writes its saves
+	// LinkFiles are further files the server reads or writes in the install,
+	// such as password files. Each is linked to a file of its name in config/.
+	LinkFiles []string
+	SavesDir  string // where the server writes its saves
 	// HomeSaves makes SavesDir relative to the home folder of the user running
 	// the server, for servers that save there. gsm gives each instance a home
 	// folder of its own, so instances don't share saves.
@@ -29,6 +32,15 @@ type Launch struct {
 	// Wine runs Command, a Windows server, through Wine, and installs the
 	// game's Windows build. For games without a server for this OS.
 	Wine bool
+}
+
+// WorldKeys are the top-level JSON keys of a server that must be told whether
+// to create its world or load the saved one, which is
+// <SavesDir>/<value of Session>/<value of Save>. All values are strings. gsm
+// sets New and Load to "true" or "false" before each start.
+type WorldKeys struct {
+	New, Load     string
+	Session, Save string
 }
 
 type Game struct {
@@ -49,6 +61,12 @@ type Game struct {
 	// ConfigPortKey is the top-level JSON key in a Launch.ConfigFile that
 	// holds the port; gsm sets it to the instance's port before each start.
 	ConfigPortKey string
+	// ConfigText is written to a missing Launch.ConfigFile, for servers that
+	// need one but don't create it. Empty means the server creates it.
+	ConfigText string
+	// World names the keys in a Launch.ConfigFile that tell the server which
+	// world to run; nil for servers that find their world themselves.
+	World *WorldKeys
 	// DefaultConfig is a file in the install copied into config/ on create,
 	// so users have something to edit. Empty means none.
 	DefaultConfig     string
@@ -191,7 +209,46 @@ var Satisfactory = Game{
 	StopSignal:  syscall.SIGINT,
 }
 
-var all = []Game{Palworld, Enshrouded, Satisfactory}
+// StarRupture ships only a Windows server; on Linux it runs through Wine. It
+// never creates its config file, and without one it waits in a lobby with no
+// world. It exits on SIGINT without saving. The two -RC arguments turn off its
+// remote management, which would listen on every interface and let anyone who
+// reaches it save or replace the world without a password.
+var StarRupture = Game{
+	Name:       "starrupture",
+	Title:      "StarRupture",
+	SteamAppID: "3809400",
+	Launch: map[string]Launch{
+		"linux":   starRuptureLaunch(true),
+		"windows": starRuptureLaunch(false),
+	},
+	Args:        []string{"-Log", "-Port={port}", "-RCWebControlDisable", "-RCWebInterfaceDisable"},
+	DefaultPort: 7777,
+	ConfigText: `{
+  "SessionName": "World",
+  "SaveGameInterval": "300",
+  "StartNewGame": "true",
+  "LoadSavedGame": "false",
+  "SaveGameName": "AutoSave0.sav"
+}
+`,
+	World:       &WorldKeys{New: "StartNewGame", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName"},
+	StopTimeout: 30 * time.Second,
+	StopSignal:  syscall.SIGINT,
+}
+
+func starRuptureLaunch(wine bool) Launch {
+	return Launch{
+		// The server itself, not the StarRuptureServerEOS.exe launcher, as for Palworld.
+		Command:    "StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe",
+		ConfigFile: "DSSettings.txt",
+		LinkFiles:  []string{"Password.json", "PlayerPassword.json"},
+		SavesDir:   "StarRupture/Saved/SaveGames",
+		Wine:       wine,
+	}
+}
+
+var all = []Game{Palworld, Enshrouded, Satisfactory, StarRupture}
 
 func All() []Game { return all }
 

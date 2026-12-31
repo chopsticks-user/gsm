@@ -194,8 +194,8 @@ func New(t *testing.T) *Home {
 		"steamcmd":  "#!/bin/sh\nGSM_TEST_ROLE=steamcmd exec \"" + exe + "\" \"$@\"\n",
 		"steam-run": "#!/bin/sh\nexec \"$@\"\n",
 		"podman":    "#!/bin/sh\nexit 1\n", // no container ever exists or starts
-		// gsm runs "wine <server.exe> <args>"; the fake server plays Enshrouded.
-		"wine": "#!/bin/sh\nGSM_TEST_ROLE=server GSM_TEST_GAME=enshrouded exec \"" + exe + "\" \"$@\"\n",
+		// gsm runs "wine <server.exe> <args>"; the exe says which game to play.
+		"wine": "#!/bin/sh\ncase \"$1\" in *StarRupture*) game=starrupture ;; *) game=enshrouded ;; esac\nGSM_TEST_ROLE=server GSM_TEST_GAME=$game exec \"" + exe + "\" \"$@\"\n",
 	}
 	if err := os.MkdirAll(shimDir, 0o755); err != nil {
 		t.Fatal(err)

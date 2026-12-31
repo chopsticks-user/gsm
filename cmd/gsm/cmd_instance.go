@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -54,6 +57,9 @@ func cmdGame(e env, args []string) error {
 		}
 		if g.ConfigPortKey != "" {
 			fmt.Printf("port key:      %s (set to the instance's port before each start)\n", g.ConfigPortKey)
+		}
+		if w := g.World; w != nil {
+			fmt.Printf("world keys:    %s, %s (set before each start: load the saved world, or create it)\n", w.New, w.Load)
 		}
 		return nil
 	}
@@ -210,9 +216,10 @@ func setUpInstance(inst instance.Instance, g game.Game) error {
 	return err
 }
 
-// linkData links config/ (or the one config file in it) and saves/ into the
+// linkData links config/ (or the config files in it) and saves/ into the
 // paths the server expects, in the install or its home folder, so both stay
-// disposable, and sets the port in a config file that holds one.
+// disposable, writes the config file if the game needs gsm to, and sets the
+// port in one that holds it.
 func linkData(inst instance.Instance, g game.Game) error {
 	l := g.Launch[runtime.GOOS]
 	if l.ConfigFile != "" {
@@ -220,19 +227,91 @@ func linkData(inst instance.Instance, g game.Game) error {
 		if err := fsutil.LinkFileTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigFile)), file); err != nil {
 			return err
 		}
+		if g.ConfigText != "" {
+			if _, err := os.Stat(file); errors.Is(err, iofs.ErrNotExist) {
+				if err := fsutil.WriteAtomic(file, []byte(g.ConfigText), 0o644); err != nil {
+					return err
+				}
+			}
+		}
 		if g.ConfigPortKey != "" {
-			if err := fsutil.SetJSONNumber(file, g.ConfigPortKey, inst.Port); err != nil {
+			if err := fsutil.SetJSON(file, g.ConfigPortKey, inst.Port); err != nil {
 				return err
 			}
 		}
 	} else if err := fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigDir)), inst.ConfigDir()); err != nil {
 		return err
 	}
+	for _, f := range l.LinkFiles {
+		if err := fsutil.LinkFileTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(f)), filepath.Join(inst.ConfigDir(), path.Base(f))); err != nil {
+			return err
+		}
+	}
 	base := inst.ServerDir()
 	if l.HomeSaves {
 		base = inst.HomeDir()
 	}
 	return fsutil.LinkTo(filepath.Join(base, filepath.FromSlash(l.SavesDir)), inst.SavesDir())
+}
+
+// setWorld tells a server that needs it (game.WorldKeys) to load the world its
+// config names, or to create it when saves/ doesn't have it. The server
+// refuses to create one over an existing session folder and then runs without
+// a world, so a folder that lacks the named save is an error.
+func setWorld(inst instance.Instance, g game.Game) error {
+	w := g.World
+	if w == nil {
+		return nil
+	}
+	file := filepath.Join(inst.ConfigDir(), path.Base(g.Launch[runtime.GOOS].ConfigFile))
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &cfg); err != nil {
+		return fmt.Errorf("%s: not a JSON object: %w", file, err)
+	}
+	var names [2]string
+	for i, k := range []string{w.Session, w.Save} {
+		n, _ := cfg[k].(string)
+		// One plain file name, so it can't lead out of saves/ on any OS.
+		if n == "" || strings.ContainsAny(n, `/\:*?"<>|`) || strings.HasSuffix(n, ".") || strings.TrimSpace(n) != n {
+			return fmt.Errorf("%s: %s must be a file name in quotes, not %v", file, k, cfg[k])
+		}
+		names[i] = n
+	}
+	session, err := findFold(inst.SavesDir(), names[0])
+	if err != nil {
+		return err
+	}
+	if session != "" {
+		if save, err := findFold(session, names[1]); err != nil {
+			return err
+		} else if save == "" {
+			return fmt.Errorf("%s has no %s, so the server can neither load that world nor create a new one: set %s in %s to a save in that folder, or set %s to a new name",
+				session, names[1], w.Save, file, w.Session)
+		}
+	}
+	load := session != ""
+	return errors.Join(
+		fsutil.SetJSON(file, w.New, strconv.FormatBool(!load)),
+		fsutil.SetJSON(file, w.Load, strconv.FormatBool(load)))
+}
+
+// findFold returns the path of the entry of dir called name, ignoring case as
+// Windows and Wine do, or "" if there is none.
+func findFold(dir, name string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), name) {
+			return filepath.Join(dir, e.Name()), nil
+		}
+	}
+	return "", nil
 }
 
 func cmdDoctor(e env, args []string) error {

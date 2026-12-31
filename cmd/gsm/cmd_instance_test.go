@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/chopsticks-user/gsm/internal/game"
@@ -113,5 +115,80 @@ func TestLinkDataHomeSaves(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(inst.HomeDir(), "data", "saves", "world.sav")); err != nil || string(b) != "w" {
 		t.Fatalf("after deleting the home folder: %q, %v", b, err)
+	}
+}
+
+func TestSetWorld(t *testing.T) {
+	const conf = "{\n  \"SessionName\": \"World\",\n  \"SaveGameInterval\": \"300\",\n  \"StartNewGame\": \"%s\",\n  \"LoadSavedGame\": \"%s\",\n  \"SaveGameName\": \"AutoSave0.sav\"\n}\n"
+	created, loaded := fmt.Sprintf(conf, "true", "false"), fmt.Sprintf(conf, "false", "true")
+	for _, c := range []struct {
+		name, config, saves string // saves: a file or, ending in /, a folder to make in saves/
+		want, wantErr       string // want: the config after, "" for unchanged
+	}{
+		{"no save", loaded, "", created, ""},
+		{"another session", loaded, "Other/AutoSave0.sav", created, ""},
+		{"saved", created, "World/AutoSave0.sav", loaded, ""},
+		{"saved, other case", created, "world/autosave0.sav", loaded, ""},
+		{"byte order mark", "\xef\xbb\xbf" + created, "World/AutoSave0.sav", "\xef\xbb\xbf" + loaded, ""},
+		{"session without the save", created, "World/Other.sav", "", "has no AutoSave0.sav"},
+		{"empty session", created, "World/", "", "has no AutoSave0.sav"},
+		{"not JSON", "{oops", "", "", "not a JSON object"},
+		{"not an object", "[]", "", "", "not a JSON object"},
+		{"null", "null", "", "", "SessionName must be"},
+		{"session leaves saves", strings.Replace(created, "World", "../World", 1), "", "", "SessionName must be"},
+		{"parent session", strings.Replace(created, "World", "..", 1), "", "", "SessionName must be"},
+		{"empty session name", strings.Replace(created, "World", "", 1), "", "", "SessionName must be"},
+		{"save leaves its session", strings.Replace(created, "AutoSave0.sav", `..\\x.sav`, 1), "", "", "SaveGameName must be"},
+		{"session not a string", strings.Replace(created, `"World"`, "5", 1), "", "", "SessionName must be"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := game.StarRupture
+			g.Launch = map[string]game.Launch{runtime.GOOS: g.Launch["linux"]} // macOS runs this test too
+			inst := instance.Instance{Name: "main", Dir: t.TempDir()}
+			// A fresh instance gets the game's text and links, for files that don't exist yet too.
+			if err := linkData(inst, g); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(inst.ConfigDir(), "DSSettings.txt")
+			if b, err := os.ReadFile(file); err != nil || string(b) != g.ConfigText {
+				t.Fatalf("fresh config %q, %v", b, err)
+			}
+			if err := os.WriteFile(filepath.Join(inst.ServerDir(), "Password.json"), []byte("p"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(filepath.Join(inst.ConfigDir(), "Password.json")); err != nil || string(b) != "p" {
+				t.Fatalf("password file in config/: %q, %v", b, err)
+			}
+			if err := os.WriteFile(file, []byte(c.config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if c.saves != "" {
+				p := filepath.Join(inst.SavesDir(), filepath.FromSlash(c.saves))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasSuffix(c.saves, "/") {
+					if err := os.MkdirAll(p, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(p, []byte("w"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := linkData(inst, g); err != nil { // keeps an existing config
+				t.Fatal(err)
+			}
+			err := setWorld(inst, g)
+			if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, c.wantErr)
+			}
+			want := c.want
+			if want == "" {
+				want = c.config
+			}
+			if b, _ := os.ReadFile(file); string(b) != want {
+				t.Fatalf("config\n%s\nwant\n%s", b, want)
+			}
+		})
 	}
 }
