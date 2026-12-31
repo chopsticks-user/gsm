@@ -66,8 +66,11 @@ func prepare(i instance.Instance) (*exec.Cmd, string, error) {
 		}
 	}
 	// update with validate may have replaced the links; LinkTo is a no-op when
-	// they're fine. Before the commit, so it includes the port gsm sets.
+	// they're fine. Before the commit, so it includes the keys gsm sets.
 	if err := linkData(i, g); err != nil {
+		return nil, "", err
+	}
+	if err := setWorld(i, g); err != nil {
 		return nil, "", err
 	}
 	repo, err := gitrepo.Init(i.Dir)
@@ -102,7 +105,21 @@ func prepare(i instance.Instance) (*exec.Cmd, string, error) {
 	if l.Wine {
 		c.Env = append(os.Environ(), "WINEPREFIX="+i.WinePrefix())
 	}
+	if l.HomeSaves {
+		// This hides ~/.steam/sdk64/steamclient.so too. Satisfactory never looks
+		// for it; a game that does would need it in HomeDir.
+		c.Env = append(os.Environ(), homeVar(runtime.GOOS)+"="+i.HomeDir())
+	}
 	return c, repo.Head(), nil
+}
+
+// homeVar is the variable that moves a server's home folder. Windows looks up
+// AppData\Local through USERPROFILE; setting LOCALAPPDATA doesn't move it.
+func homeVar(goos string) string {
+	if goos == "windows" {
+		return "USERPROFILE"
+	}
+	return "HOME"
 }
 
 // launchCommand returns the program and arguments that run launcher: through
@@ -225,8 +242,8 @@ func stop(e env, i instance.Instance) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: stopping (up to %s)...\n", i.Name, g.StopTimeout)
-	killed, warning, err := proc.Stop(st, g.Signal(), g.StopTimeout)
+	fmt.Printf("%s: stopping (up to %s)...\n", i.Name, g.StopWait(runtime.GOOS))
+	killed, warning, err := proc.Stop(st, g.Signal(), g.StopWait(runtime.GOOS))
 	if warning != nil {
 		fmt.Fprintf(os.Stderr, "%s: warning: %v\n", i.Name, warning)
 	}
@@ -310,8 +327,8 @@ func cmdRun(e env, args []string) error {
 	case <-done:
 		fmt.Printf("%s: server exited\n", i.Name)
 	case <-sig:
-		fmt.Printf("\n%s: stopping (up to %s)...\n", i.Name, g.StopTimeout)
-		_, warning, err := proc.Stop(st, g.Signal(), g.StopTimeout)
+		fmt.Printf("\n%s: stopping (up to %s)...\n", i.Name, g.StopWait(runtime.GOOS))
+		_, warning, err := proc.Stop(st, g.Signal(), g.StopWait(runtime.GOOS))
 		if warning != nil {
 			fmt.Fprintf(os.Stderr, "%s: warning: %v\n", i.Name, warning)
 		}

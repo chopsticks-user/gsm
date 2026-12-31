@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -39,7 +42,10 @@ func cmdGame(e env, args []string) error {
 		fmt.Printf("name:          %s\ntitle:         %s\nsteam app:     %s\nplatforms:     %s\ndefault port:  %d\n",
 			g.Name, g.Title, g.SteamAppID, strings.Join(g.Platforms(), ", "), g.DefaultPort)
 		fmt.Printf("args:          %s\nsettings:      %s\nstop timeout:  %s\n",
-			strings.Join(g.Args, " "), settingsLine(g), g.StopTimeout)
+			strings.Join(g.Args, " "), settingsLine(g), g.StopWait(runtime.GOOS))
+		if len(g.ExtraPorts) > 0 {
+			fmt.Printf("ports used:    %s by default; the others follow the port\n", joinPorts(g.Ports(g.DefaultPort), "and"))
+		}
 		if f := g.Launch[runtime.GOOS].ConfigFile; f != "" {
 			fmt.Printf("config file:   %s\n", f)
 		}
@@ -51,6 +57,9 @@ func cmdGame(e env, args []string) error {
 		}
 		if g.ConfigPortKey != "" {
 			fmt.Printf("port key:      %s (set to the instance's port before each start)\n", g.ConfigPortKey)
+		}
+		if w := g.World; w != nil {
+			fmt.Printf("world keys:    %s, %s, %s (set before each start: load the saved world, or create it)\n", w.New, w.Load, w.Save)
 		}
 		return nil
 	}
@@ -125,15 +134,22 @@ func cmdCreate(e env, args []string) error {
 	}
 	var used []int
 	for _, i := range existing {
-		used = append(used, i.Port)
+		eg, _ := game.Get(i.Game) // an unknown game has no extra ports
+		used = append(used, eg.Ports(i.Port)...)
 	}
 	want := *port
 	if want == 0 {
 		want = g.DefaultPort
 	}
-	p := instance.NextPort(want, used)
+	p := instance.NextPort(g, want, used)
+	for _, n := range g.Ports(p) {
+		if n < 1 || n > 65535 {
+			os.Remove(dir)
+			return fmt.Errorf("port %d is out of range (1 to 65535)", n)
+		}
+	}
 	if p != want {
-		fmt.Printf("port %d is used by another instance, using %d\n", want, p)
+		fmt.Printf("port %s is used by another instance, using %s\n", joinPorts(g.Ports(want), "or"), joinPorts(g.Ports(p), "and"))
 	}
 
 	inst := instance.Instance{
@@ -152,8 +168,13 @@ func cmdCreate(e env, args []string) error {
 		os.RemoveAll(inst.Dir)
 		return err
 	}
-	fmt.Printf("created %s (%s, port %d)\nstart it with: gsm start %s\n", name, g.Title, p, name)
+	fmt.Printf("created %s (%s, port %s)\nstart it with: gsm start %s\n", name, g.Title, joinPorts(g.Ports(p), "and"), name)
 	return nil
+}
+
+// joinPorts writes ports as "7777 and 8888".
+func joinPorts(ports []int, word string) string {
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", " "+word+" "), "[]")
 }
 
 func setUpInstance(inst instance.Instance, g game.Game) error {
@@ -195,9 +216,10 @@ func setUpInstance(inst instance.Instance, g game.Game) error {
 	return err
 }
 
-// linkData links config/ (or the one config file in it) and saves/ into the
-// paths the server expects, so the install stays disposable, and sets the
-// port in a config file that holds one.
+// linkData links config/ (or the config files in it) and saves/ into the
+// paths the server expects, in the install or its home folder, so both stay
+// disposable, writes the config file if the game needs gsm to, and sets the
+// port in one that holds it.
 func linkData(inst instance.Instance, g game.Game) error {
 	l := g.Launch[runtime.GOOS]
 	if l.ConfigFile != "" {
@@ -205,15 +227,99 @@ func linkData(inst instance.Instance, g game.Game) error {
 		if err := fsutil.LinkFileTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigFile)), file); err != nil {
 			return err
 		}
+		if err := writeConfigText(file, g.ConfigText); err != nil {
+			return err
+		}
 		if g.ConfigPortKey != "" {
-			if err := fsutil.SetJSONNumber(file, g.ConfigPortKey, inst.Port); err != nil {
+			if err := fsutil.SetJSON(file, g.ConfigPortKey, inst.Port); err != nil {
 				return err
 			}
 		}
 	} else if err := fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigDir)), inst.ConfigDir()); err != nil {
 		return err
+	} else if err := writeConfigText(filepath.Join(inst.ConfigDir(), g.DefaultConfigName), g.ConfigText); err != nil {
+		return err
 	}
-	return fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.SavesDir)), inst.SavesDir())
+	for _, f := range l.LinkFiles {
+		if err := fsutil.LinkFileTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(f)), filepath.Join(inst.ConfigDir(), path.Base(f))); err != nil {
+			return err
+		}
+	}
+	base := inst.ServerDir()
+	if l.HomeSaves {
+		base = inst.HomeDir()
+	}
+	return fsutil.LinkTo(filepath.Join(base, filepath.FromSlash(l.SavesDir)), inst.SavesDir())
+}
+
+// writeConfigText writes a game's ConfigText to file if it has one and the
+// file is missing.
+func writeConfigText(file, text string) error {
+	if text == "" {
+		return nil
+	}
+	if _, err := os.Stat(file); !errors.Is(err, iofs.ErrNotExist) {
+		return err
+	}
+	return fsutil.WriteAtomic(file, []byte(text), 0o644)
+}
+
+// setWorld tells a server that needs it (game.WorldKeys) to load the world its
+// config names, or to create it when saves/ doesn't have it. The server
+// refuses to create one over an existing session folder and then runs without
+// a world, so a folder that lacks the named save is an error.
+func setWorld(inst instance.Instance, g game.Game) error {
+	w := g.World
+	if w == nil {
+		return nil
+	}
+	file := filepath.Join(inst.ConfigDir(), path.Base(g.Launch[runtime.GOOS].ConfigFile))
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &cfg); err != nil {
+		return fmt.Errorf("%s: not a JSON object: %w", file, err)
+	}
+	name, _ := cfg[w.Session].(string)
+	// One plain file name, so it can't lead out of saves/ on any OS.
+	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) || strings.HasSuffix(name, ".") || strings.TrimSpace(name) != name {
+		return fmt.Errorf("%s: %s must be a folder name in quotes, not %v", file, w.Session, cfg[w.Session])
+	}
+	session, err := findFold(inst.SavesDir(), name)
+	if err != nil {
+		return err
+	}
+	if session != "" {
+		if save, err := findFold(session, w.SaveFile); err != nil {
+			return err
+		} else if save == "" {
+			return fmt.Errorf("%s has no %s, so the server can neither load that world nor create a new one: restore a snapshot, rename the save you want to %s, or set %s in %s to a new name",
+				session, w.SaveFile, w.SaveFile, w.Session, file)
+		}
+	}
+	load := session != ""
+	return errors.Join(
+		fsutil.SetJSON(file, w.New, strconv.FormatBool(!load)),
+		fsutil.SetJSON(file, w.Load, strconv.FormatBool(load)),
+		fsutil.SetJSON(file, w.Save, w.SaveFile))
+}
+
+// findFold returns the path of the entry of dir called name, or else of one
+// that differs only in case, as Windows and Wine do; "" if there is none.
+func findFold(dir, name string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	found := ""
+	for _, e := range entries {
+		if e.Name() == name || found == "" && strings.EqualFold(e.Name(), name) {
+			found = filepath.Join(dir, e.Name())
+		}
+	}
+	return found, nil
 }
 
 func cmdDoctor(e env, args []string) error {

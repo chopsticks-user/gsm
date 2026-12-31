@@ -52,7 +52,11 @@ func (i Instance) StateFile() string { return filepath.Join(i.Dir, "state.json")
 
 // WinePrefix holds Windows state for a server run through Wine. Disposable.
 func (i Instance) WinePrefix() string { return filepath.Join(i.Dir, "wine") }
-func (i Instance) TOMLPath() string   { return filepath.Join(i.Dir, "instance.toml") }
+
+// HomeDir is the home folder of a server that saves in its user's home
+// (game.Launch.HomeSaves). Disposable: the saves in it are a link to SavesDir.
+func (i Instance) HomeDir() string  { return filepath.Join(i.Dir, "home") }
+func (i Instance) TOMLPath() string { return filepath.Join(i.Dir, "instance.toml") }
 
 // gitignore makes the instance directory a git repo that tracks only
 // config/ and instance.toml. Saves, the install, logs and state stay out.
@@ -133,16 +137,17 @@ func (i Instance) WriteGitignore() error {
 	return fsutil.WriteAtomic(filepath.Join(i.Dir, ".gitignore"), []byte(gitignore), 0o644)
 }
 
-// NextPort returns want, or the next port not in used.
-func NextPort(want int, used []int) int {
-	for slices.Contains(used, want) {
+// NextPort returns want, or the next port where neither it nor any of g's
+// extra ports is in used.
+func NextPort(g game.Game, want int, used []int) int {
+	for slices.ContainsFunc(g.Ports(want), func(p int) bool { return slices.Contains(used, p) }) {
 		want++
 	}
 	return want
 }
 
 // ArgValues returns the values for the game's args template: game defaults,
-// overridden by the instance's settings, plus the port.
+// overridden by the instance's settings, plus the port and the extra ports.
 func (i Instance) ArgValues(g game.Game) map[string]string {
 	v := map[string]string{}
 	for k, d := range g.Defaults {
@@ -152,6 +157,9 @@ func (i Instance) ArgValues(g game.Game) map[string]string {
 		v[k] = s
 	}
 	v["port"] = strconv.Itoa(i.Port)
+	for k, off := range g.ExtraPorts {
+		v[k] = strconv.Itoa(i.Port + off)
+	}
 	return v
 }
 

@@ -72,6 +72,14 @@ smoke *args:
 smoke-enshrouded *args:
     scripts/smoke-enshrouded.sh "$@"
 
+# Lifecycle against the real Satisfactory server (2 x 3 GB download); `--hold` to connect a client
+smoke-satisfactory *args:
+    scripts/smoke-satisfactory.sh "$@"
+
+# Lifecycle against the real StarRupture server under Wine (2 x 22 GB download); `--hold` to connect a client
+smoke-starrupture *args:
+    scripts/smoke-starrupture.sh "$@"
+
 # Release binaries for every OS and CPU into build/release/
 release-build version:
     scripts/release-build.sh "$1"

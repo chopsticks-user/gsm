@@ -62,23 +62,31 @@ Code that differs per OS lives in files the compiler picks by name or build tag:
 
 Games are compiled into the binary, in `internal/game`. The code that installs, launches and stops servers is identical for every game; a definition only supplies the facts that differ:
 
-| Field | Palworld | Enshrouded |
-|---|---|---|
-| Steam app ID | `2394010` | `2278520` |
-| Launch per OS | Linux: `PalServer.sh`; Windows: `Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe` (the server itself; the `PalServer.exe` launcher doesn't start it on a headless Windows Server) | `enshrouded_server.exe`: through Wine on Linux, native on Windows |
-| Config in the install | folder `Pal/Saved/Config/LinuxServer` (or `WindowsServer`) | file `enshrouded_server.json`, port key `queryPort` |
-| Saves path in the install | `Pal/Saved/SaveGames` | `savegame` |
-| Args template | `-port={port} -players={players} -useperfthreads ...` | none |
-| Defaults | `players=16` | none |
-| Default port | `8211` | `15637` (UDP) |
-| Stop timeout | 30s | 30s, SIGINT |
-| Default config | `DefaultPalWorldSettings.ini`, copied to `PalWorldSettings.ini` | none (the server writes it on first start) |
+| Field | Palworld | Enshrouded | Satisfactory | StarRupture |
+|---|---|---|---|---|
+| Steam app ID | `2394010` | `2278520` | `1690800` | `3809400` |
+| Launch per OS | Linux: `PalServer.sh`; Windows: `Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe` (the server itself; the `PalServer.exe` launcher doesn't start it on a headless Windows Server) | `enshrouded_server.exe`: through Wine on Linux, native on Windows | Linux: `FactoryServer.sh`; Windows: `Engine/Binaries/Win64/FactoryServer-Win64-Shipping-Cmd.exe` | `StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe`: through Wine on Linux, native on Windows |
+| Config in the install | folder `Pal/Saved/Config/LinuxServer` (or `WindowsServer`) | file `enshrouded_server.json`, port key `queryPort` | folder `FactoryGame/Saved/Config/LinuxServer` (or `WindowsServer`) | file `DSSettings.txt`, plus `Password.json` and `PlayerPassword.json` |
+| Saves path | `Pal/Saved/SaveGames` in the install | `savegame` in the install | `.config/Epic/FactoryGame/Saved/SaveGames` (Windows: `AppData/Local/FactoryGame/Saved/SaveGames`) in the home folder | `StarRupture/Saved/SaveGames` in the install |
+| Args template | `-port={port} -players={players} -useperfthreads ...` | none | `FactoryGame -Port={port} -ReliablePort={reliable_port} ...` | `-Log -Port={port} -RCWebControlDisable -RCWebInterfaceDisable` |
+| Defaults | `players=16` | none | `players=4` | none |
+| Default port | `8211` | `15637` (UDP) | `7777` (UDP and TCP), and port + 1111 (TCP) | `7777` (UDP) |
+| Stop timeout | 30s | 30s, SIGINT | 60s, SIGINT (Windows: 10s, then killed) | 30s, SIGINT |
+| Default config | `DefaultPalWorldSettings.ini`, copied to `PalWorldSettings.ini` | none (the server writes it on first start) | gsm's own `GameUserSettings.ini` with the autosave interval; the server writes the rest on first start | gsm's own text (the server never writes one) |
 
 Paths are written with `/` and converted with `filepath.FromSlash`, so one definition works on Windows too. A game supports an OS exactly when it has a launch entry for it.
 
 **Args templates.** Each argument may contain `{name}` placeholders, filled from the game defaults overridden by the instance's settings, plus the port. An unknown placeholder is an error, never an empty string, so a typo can't silently reach the server. The placeholder names (except `port`, which has its own flag) are exactly what `create --set` accepts.
 
-**Config files.** A launch entry names either a config folder (`ConfigDir`, like Palworld) or a single config file (`ConfigFile`) for servers that keep their whole config in one file in the install. That file lives in `config/<file name>`, and the install gets a file symlink to it (`LinkFileTo`, below). If the game sets `ConfigPortKey`, the file is JSON and gsm owns only that top-level key: before every start (and on `create` and `update`) it sets the key to the instance's port, rewriting only the value's bytes so the rest of the file and its formatting stay as they were and config history shows only real changes (`fsutil.SetJSONNumber`). A duplicated key gets every copy set, since parsers differ on which one wins, and a leading UTF-8 BOM is kept. A missing file is created holding just that key, for the server to fill in on its first start; a file that is not a valid JSON object (`null` included) fails with the parse error and is left alone. A hand edit of the port is put back on the next start, since `instance.toml` is the source of the port.
+**Config files.** A launch entry names either a config folder (`ConfigDir`, like Palworld) or a single config file (`ConfigFile`) for servers that keep their whole config in one file in the install. That file lives in `config/<file name>`, and the install gets a file symlink to it (`LinkFileTo`, below). If the game sets `ConfigPortKey`, the file is JSON and gsm owns only that top-level key: before every start (and on `create` and `update`) it sets the key to the instance's port, rewriting only the value's bytes so the rest of the file and its formatting stay as they were and config history shows only real changes (`fsutil.SetJSON`). A duplicated key gets every copy set, since parsers differ on which one wins, and a leading UTF-8 BOM is kept. A missing file is created holding just that key, for the server to fill in on its first start; a file that is not a valid JSON object (`null` included) fails with the parse error and is left alone. A hand edit of the port is put back on the next start, since `instance.toml` is the source of the port.
+
+A server that needs a config file but never creates one gets the game's `ConfigText`, written once, when the file is missing. With a config folder, `ConfigText` goes to `DefaultConfigName` in it: Satisfactory's sets a shorter autosave interval, and the server adds the rest of the file. `LinkFiles` names further files the server keeps in the install, such as password files; each gets a file symlink to `config/<file name>`, whether or not it exists yet.
+
+**World keys.** Some servers must be told whether to create their world or load a saved one, and do nothing useful when told wrong. For those, `World` names four top-level string keys in the config file: the two switches (`New`, `Load`), the session folder in `saves/` (`Session`) and the save file in it (`Save`), plus `SaveFile`, the one file the server ever saves to. Before each start (not on `create` or `update`) `setWorld` sets the switches to `"false"`/`"true"` if `saves/<session>/<SaveFile>` exists and to `"true"`/`"false"` if the session folder doesn't, with the same byte-preserving edit (`fsutil.SetJSON`), and puts `SaveFile` back into the `Save` key: StarRupture loads whatever file that key names but always saves to `AutoSave0.sav`, so any other name would load the same old save on every start. A session folder without the save is an error, since the server refuses both. So is a session name that isn't a plain file name, which could point outside `saves/`. In either case the file is left alone. An exact name wins; otherwise names are compared ignoring case, as Windows and Wine do.
+
+**Extra ports.** A server that needs more than one port names the others in `ExtraPorts`: args placeholders with an offset from the instance's port, so nothing more is stored and one number still identifies an instance. `create` moves the port up until it and every extra port are free of all other instances' ports, extra ones included, and refuses a port that would push one past 65535.
+
+**Saves in the home folder.** Some servers save under their user's home folder, not in the install, where every instance would share one save folder. A launch entry with `HomeSaves` gives its saves path relative to that folder. gsm then gives each instance a home of its own, `instances/<name>/home/`, links the saves path in it to `saves/`, and starts the server with `HOME` (on Windows `USERPROFILE`, which is what the system's `AppData\Local` lookup follows; `LOCALAPPDATA` is ignored) pointing there. Like a Wine prefix it holds only caches and links, and the next start recreates it. Wine takes its folders from the prefix instead, so `HomeSaves` can't be combined with it.
 
 **Wine.** A game with only a Windows server can still run on Linux: its `linux` launch entry sets `Wine` and names the `.exe`. gsm then installs the Windows build (steamcmd `+@sSteamCmdForcePlatformType windows`, see `Game.InstallPlatform`) and launches it through `wine` from PATH, with a Wine prefix per instance in `instances/<name>/wine/`, so instances can't affect each other. The prefix holds only Windows state; Wine creates it on the first start, and deleting it is safe: the next start recreates it. A game can set `StopSignal` (default SIGTERM) for servers that shut down cleanly only on another signal. The `windows` entry of the same game runs natively.
 
@@ -98,6 +106,7 @@ $GSM_HOME/
       saves.old/             only during a restore
       server/                steamcmd install, disposable
       wine/                  Wine prefix, only for Wine launches, disposable
+      home/                  the server's home folder, only for games that save there, disposable
       logs/server.log        appended, one header per run
       state.json             only while running
   store/
@@ -197,11 +206,11 @@ The ID is 8 random hex characters. The file name starts with the UTC time, so a 
 2. **Validate the name** against `^[a-z0-9][a-z0-9_-]{0,62}$`: safe as a folder name on every OS (no separators, no `..`, no reserved characters, no case collisions on case-insensitive filesystems).
 3. **Validate `--set`:** each key must be a placeholder of the args template.
 4. **Claim the name** with `os.Mkdir` (not `MkdirAll`) on `instances/<name>`. Mkdir fails atomically if the folder exists, so two racing `create` commands can't both succeed.
-5. **Assign the port:** the requested port (or the game's default), moved up until no other instance uses it. Only gsm's own instances are checked, not other programs.
+5. **Assign the port:** the requested port (or the game's default), moved up until no other instance uses it or one of the game's extra ports. Only gsm's own instances are checked, not other programs.
 6. **Make the layout:** `config/`, `saves/`, `server/`, `logs/`.
 7. **Install** with `steamcmd +force_install_dir <abs server/> +login anonymous +app_update <app> validate +quit`, output streamed. steamcmd's exit code is unreliable (it can exit 0 without installing), so gsm also requires `server/steamapps/appmanifest_<app>.acf` with a `"buildid"` line. A fresh steamcmd often fails its first install with "Missing configuration" and succeeds on a second run, so a failed run (or an incomplete install) gets one retry; a steamcmd missing from `PATH` doesn't.
 8. **Seed the config:** if `config/` is empty and the install has the game's default config, copy it in. Palworld empties an unedited copy of its defaults on the first start (an edited one survives), so don't re-seed an empty `PalWorldSettings.ini`: Palworld would empty it again on every start.
-9. **Link the data into the install** with `LinkTo` (below), or `LinkFileTo` for a config file, whose port key is set here too.
+9. **Link the data into the install** with `LinkTo` (below), or `LinkFileTo` for config files; a missing one with a `ConfigText` is written and the port key is set here too.
 10. **Write `instance.toml` and `.gitignore`**, `git init`, and commit `create <name>`.
 
 If any step fails, gsm deletes `instances/<name>` entirely: nothing in it belongs to the user yet, and leaving it would block the name.
@@ -235,7 +244,7 @@ The "both have files" case is deliberate: gsm never guesses which copy of a worl
 
 1. **Already running?** (the check below) Print `already running` and move on, so `start --all` is safe to repeat.
 2. **Check the platform:** a game without a launch entry for this OS fails with `<game> has no server for <os>`. A Wine launch without `wine` on PATH fails with `wine not found; install Wine to run <game> on <os>`, before anything is changed.
-3. **Re-check the links** with `LinkTo` (or `LinkFileTo`) and set a config file's port key, before the commit so it records the port the server runs with.
+3. **Re-check the links** with `LinkTo` (or `LinkFileTo`) and set a config file's port and world keys, before the commit so it records what the server runs with.
 4. **Commit the config** (`auto: before start`).
 5. **NixOS preparation** (not for Wine launches): refuse a `$GSM_HOME` under `/tmp`, because `steam-run` gives the server a fresh, empty `/tmp`; copy `steamclient.so` into `~/.steam/sdk64/`. That folder is often a symlink to the folder the file comes from, so `CopyFile` compares device and inode first and skips a copy onto itself rather than replacing Steam's own file with a copy of itself.
 6. **Find the launcher** in `server/`. If it is missing (a deleted or failed install), fail with `server not installed (...); run: gsm update <name>`. The config commit from step 4 stays.
@@ -286,7 +295,7 @@ The fourth row relies on a POSIX guarantee: the OS never reuses a PID while it i
 1. **Stop addons** first, so the tunnel goes down before the game.
 2. **Not running?** Print `not running`, remove a stale state file, done.
 3. **The game's stop signal to the whole group** (`kill(-pgid, sig)`: SIGTERM unless the game sets another, such as SIGINT for a server under Wine, which SIGTERM kills without saving; Ctrl+Break on Windows). Signalling only the launched PID would miss the real server. If sending the request fails, gsm warns and carries on with step 4 anyway: the request may have been delivered, and the server may be saving.
-4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout.
+4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout (a launch entry can set its own for one OS).
 5. **SIGKILL to the group** if it's still there, wait up to 10 more seconds, report `did not exit in time, killed`.
 6. **Clear `state.json`.**
 7. **Snapshot** with trigger `stop`. The server has exited, so the files are final.
@@ -352,7 +361,7 @@ The link in `server/` points at the path `instances/<name>/saves`, so after the 
 
 ## Updates
 
-`update` refuses while the server runs, then: a snapshot with trigger `update` (recording the old build), a config commit (`auto: before update`, since `validate` may write stock files through the config link), steamcmd with `validate` on `server/`, `LinkTo` (or `LinkFileTo`) on both links (it stops if steamcmd replaced a link with a real folder holding files), and the build ID read before and after to report `already up to date` or the change.
+`update` refuses while the server runs, then: a snapshot with trigger `update` (recording the old build), a config commit (`auto: before update`, since `validate` may write stock files through the config link), steamcmd with `validate` on `server/`, `LinkTo` (or `LinkFileTo`) on every link (it stops if steamcmd replaced a link with a real folder holding files), and the build ID read before and after to report `already up to date` or the change.
 
 ## Addons
 
@@ -367,7 +376,7 @@ podman run -d --rm --name gsm-<instance>-playit --network=host \
 
 ## Atomic writes
 
-`WriteAtomic` (for `state.json`, `instance.toml`, `.gitignore`, snapshot records, `store/format` and a config file's port key), `CopyFile` (the seeded config, `steamclient.so`) and the object writer follow one pattern:
+`WriteAtomic` (for `state.json`, `instance.toml`, `.gitignore`, snapshot records, `store/format` and a config file's first text and the keys gsm sets in it), `CopyFile` (the seeded config, `steamclient.so`) and the object writer follow one pattern:
 
 1. create a temp file in the same folder as the destination, so the rename stays on one filesystem
 2. write, then `fsync`

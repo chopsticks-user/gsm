@@ -21,10 +21,30 @@ type Launch struct {
 	// keep their config in one file instead of a folder. A launch has
 	// ConfigDir or ConfigFile, not both.
 	ConfigFile string
-	SavesDir   string // where the server writes its saves
+	// LinkFiles are further files the server reads or writes in the install,
+	// such as password files. Each is linked to a file of its name in config/.
+	LinkFiles []string
+	SavesDir  string // where the server writes its saves
+	// HomeSaves makes SavesDir relative to the home folder of the user running
+	// the server, for servers that save there. gsm gives each instance a home
+	// folder of its own, so instances don't share saves.
+	HomeSaves bool
 	// Wine runs Command, a Windows server, through Wine, and installs the
 	// game's Windows build. For games without a server for this OS.
 	Wine bool
+	// StopTimeout replaces the game's on this OS; zero keeps the game's.
+	StopTimeout time.Duration
+}
+
+// WorldKeys are the top-level JSON keys of a server that must be told whether
+// to create its world or load the saved one, which is
+// <SavesDir>/<value of Session>/<SaveFile>. All values are strings. Before
+// each start gsm sets New and Load to "true" or "false", and Save to SaveFile,
+// the only file the server saves to: with another name there, every start
+// would load that file and drop what was saved since.
+type WorldKeys struct {
+	New, Load, Session, Save string
+	SaveFile                 string
 }
 
 type Game struct {
@@ -34,6 +54,9 @@ type Game struct {
 	Launch      map[string]Launch // keyed by GOOS
 	Args        []string          // each element may contain {placeholders}
 	DefaultPort int
+	// ExtraPorts are the further ports the server listens on, as offsets from
+	// the instance's port, keyed by the Args placeholder that passes each one.
+	ExtraPorts  map[string]int
 	Defaults    map[string]string // default values for Args placeholders
 	StopTimeout time.Duration
 	// StopSignal asks the server to shut down; zero means SIGTERM. Windows
@@ -42,6 +65,13 @@ type Game struct {
 	// ConfigPortKey is the top-level JSON key in a Launch.ConfigFile that
 	// holds the port; gsm sets it to the instance's port before each start.
 	ConfigPortKey string
+	// ConfigText is written to a missing Launch.ConfigFile, or with a
+	// Launch.ConfigDir to a missing DefaultConfigName in it, for servers that
+	// don't create the file or whose defaults gsm changes. Empty means none.
+	ConfigText string
+	// World names the keys in a Launch.ConfigFile that tell the server which
+	// world to run; nil for servers that find their world themselves.
+	World *WorldKeys
 	// DefaultConfig is a file in the install copied into config/ on create,
 	// so users have something to edit. Empty means none.
 	DefaultConfig     string
@@ -101,15 +131,26 @@ func (g Game) Placeholders() []string {
 }
 
 // SetKeys lists the names usable with create --set: every placeholder except
-// port, which has its own flag.
+// port, which has its own flag, and the extra ports, which follow from it.
 func (g Game) SetKeys() []string {
 	var ks []string
 	for _, k := range g.Placeholders() {
-		if k != "port" {
+		if _, extra := g.ExtraPorts[k]; k != "port" && !extra {
 			ks = append(ks, k)
 		}
 	}
 	return ks
+}
+
+// Ports lists every port a server on port listens on: port, then the extra
+// ports in ascending order.
+func (g Game) Ports(port int) []int {
+	ps := []int{port}
+	for _, off := range g.ExtraPorts {
+		ps = append(ps, port+off)
+	}
+	slices.Sort(ps[1:])
+	return ps
 }
 
 var Palworld = Game{
@@ -148,7 +189,79 @@ var Enshrouded = Game{
 	StopSignal:    syscall.SIGINT,
 }
 
-var all = []Game{Palworld, Enshrouded}
+// Satisfactory saves in the user's home folder, not in the install, and needs
+// a second port for its reliable messages, which must be free or it doesn't
+// start. On Linux it exits cleanly on SIGINT, after 15 s while a world loads;
+// on Windows it hangs on the way out and has to be killed. It saves on neither.
+var Satisfactory = Game{
+	Name:       "satisfactory",
+	Title:      "Satisfactory",
+	SteamAppID: "1690800",
+	Launch: map[string]Launch{
+		"linux": {Command: "FactoryServer.sh", ConfigDir: "FactoryGame/Saved/Config/LinuxServer", SavesDir: ".config/Epic/FactoryGame/Saved/SaveGames", HomeSaves: true},
+		// The server itself, not the FactoryServer.exe launcher, as for Palworld.
+		"windows": {Command: "Engine/Binaries/Win64/FactoryServer-Win64-Shipping-Cmd.exe", ConfigDir: "FactoryGame/Saved/Config/WindowsServer", SavesDir: "AppData/Local/FactoryGame/Saved/SaveGames", HomeSaves: true,
+			// Ctrl+Break ends all but one of its threads within 2 s, and that one spins forever.
+			StopTimeout: 10 * time.Second},
+	},
+	// FactoryGame names the project for the Windows exe; FactoryServer.sh adds
+	// it too, and the server accepts it twice. The player limit goes on the
+	// command line because the server deletes config/Game.ini when it exits.
+	Args: []string{"FactoryGame", "-Port={port}", "-ReliablePort={reliable_port}",
+		"-ini:Game:[/Script/Engine.GameSession]:MaxPlayers={players}", "-log", "-unattended"},
+	DefaultPort: 7777,
+	ExtraPorts:  map[string]int{"reliable_port": 1111}, // 8888, its default
+	Defaults:    map[string]string{"players": "4"},
+	// The server adds its other settings to this file. It autosaves every
+	// 300 s by default; a stop loses what came after the last save.
+	ConfigText: `[/Script/FactoryGame.FGGameUserSettings]
+mFloatValues=(("FG.AutosaveInterval", 120.000000))
+`,
+	DefaultConfigName: "GameUserSettings.ini",
+	StopTimeout:       60 * time.Second,
+	StopSignal:        syscall.SIGINT,
+}
+
+// StarRupture ships only a Windows server; on Linux it runs through Wine. It
+// never creates its config file, and without one it waits in a lobby with no
+// world. It exits on SIGINT without saving. The two -RC arguments turn off its
+// remote management, which would listen on every interface and let anyone who
+// reaches it save or replace the world without a password.
+var StarRupture = Game{
+	Name:       "starrupture",
+	Title:      "StarRupture",
+	SteamAppID: "3809400",
+	Launch: map[string]Launch{
+		"linux":   starRuptureLaunch(true),
+		"windows": starRuptureLaunch(false),
+	},
+	Args:        []string{"-Log", "-Port={port}", "-RCWebControlDisable", "-RCWebInterfaceDisable"},
+	DefaultPort: 7777,
+	ConfigText: `{
+  "SessionName": "World",
+  "SaveGameInterval": "120",
+  "StartNewGame": "true",
+  "LoadSavedGame": "false",
+  "SaveGameName": "AutoSave0.sav"
+}
+`,
+	World:       &WorldKeys{New: "StartNewGame", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName", SaveFile: "AutoSave0.sav"},
+	StopTimeout: 30 * time.Second,
+	StopSignal:  syscall.SIGINT,
+}
+
+func starRuptureLaunch(wine bool) Launch {
+	return Launch{
+		// The server itself, not the StarRuptureServerEOS.exe launcher, as for Palworld.
+		Command:    "StarRupture/Binaries/Win64/StarRuptureServerEOS-Win64-Shipping.exe",
+		ConfigFile: "DSSettings.txt",
+		LinkFiles:  []string{"Password.json", "PlayerPassword.json"},
+		SavesDir:   "StarRupture/Saved/SaveGames",
+		Wine:       wine,
+	}
+}
+
+var all = []Game{Palworld, Enshrouded, Satisfactory, StarRupture}
 
 func All() []Game { return all }
 
@@ -167,6 +280,14 @@ func (g Game) Signal() syscall.Signal {
 		return syscall.SIGTERM
 	}
 	return g.StopSignal
+}
+
+// StopWait is how long the server on goos gets to shut down before it is killed.
+func (g Game) StopWait(goos string) time.Duration {
+	if t := g.Launch[goos].StopTimeout; t != 0 {
+		return t
+	}
+	return g.StopTimeout
 }
 
 // InstallPlatform is the steamcmd platform to force on goos: Windows for a

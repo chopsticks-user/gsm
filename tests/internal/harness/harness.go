@@ -149,10 +149,11 @@ func readSources() error {
 // Home is a throwaway $GSM_HOME, with its own $HOME and the fakes first on
 // PATH, that runs the built gsm.
 type Home struct {
-	t   *testing.T
-	gsm string
-	Dir string // $GSM_HOME
-	env []string
+	t        *testing.T
+	gsm      string
+	Dir      string // $GSM_HOME
+	UserHome string // the $HOME gsm runs with
+	env      []string
 }
 
 // New makes a Home for t and stops every server it started when t ends, even
@@ -193,8 +194,8 @@ func New(t *testing.T) *Home {
 		"steamcmd":  "#!/bin/sh\nGSM_TEST_ROLE=steamcmd exec \"" + exe + "\" \"$@\"\n",
 		"steam-run": "#!/bin/sh\nexec \"$@\"\n",
 		"podman":    "#!/bin/sh\nexit 1\n", // no container ever exists or starts
-		// gsm runs "wine <server.exe> <args>"; the fake server plays Enshrouded.
-		"wine": "#!/bin/sh\nGSM_TEST_ROLE=server GSM_TEST_GAME=enshrouded exec \"" + exe + "\" \"$@\"\n",
+		// gsm runs "wine <server.exe> <args>"; the exe says which game to play.
+		"wine": "#!/bin/sh\ncase \"$1\" in *StarRupture*) game=starrupture ;; *) game=enshrouded ;; esac\nGSM_TEST_ROLE=server GSM_TEST_GAME=$game exec \"" + exe + "\" \"$@\"\n",
 	}
 	if err := os.MkdirAll(shimDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -212,7 +213,7 @@ func New(t *testing.T) *Home {
 	if err := os.WriteFile(so, []byte("fake library"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h := &Home{t: t, gsm: bin, Dir: filepath.Join(root, "gsm")}
+	h := &Home{t: t, gsm: bin, Dir: filepath.Join(root, "gsm"), UserHome: fakeHome}
 	for _, kv := range os.Environ() {
 		// GIT_* (set inside git hooks) would point gsm's git calls at this
 		// repo; XDG config could bring in the developer's git config; a
