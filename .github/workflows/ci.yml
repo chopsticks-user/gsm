@@ -28,7 +28,7 @@ jobs:
       # Linux/Windows/macOS, and the race tests, the suites in tests/ included.
       - name: Verify
         run: nix develop -c scripts/verify.sh
-      # The Nix package; fails on a stale vendorHash (fixed by vendorhash.yml on Dependabot PRs).
+      # The Nix package; fails on a stale vendorHash (fixed by scripts/update-vendorhash.sh).
       # The overlay check fails if it would replace a nixpkgs package.
       - name: Nix package
         run: nix build --no-link .#default .#checks.x86_64-linux.overlay

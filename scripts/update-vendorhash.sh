@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Recomputes vendorHash in flake.nix after go.mod or go.sum change: blanks
-# it, lets Nix report the hash it got, and writes that in. CI runs it on
-# Dependabot Go module PRs (.github/workflows/vendorhash.yml), on the PR's
-# checkout given as dir.
+# it, lets Nix report the hash it got, and writes that in.
 #
-#   scripts/update-vendorhash.sh [dir]
+#   scripts/update-vendorhash.sh
 set -euo pipefail
-cd "${1:-$(dirname "$0")/..}"
+cd "$(dirname "$0")/.."
 
 pattern='vendorHash = "[^"]*";'
 grep -q "$pattern" flake.nix || { echo "no vendorHash line in flake.nix" >&2; exit 1; }
