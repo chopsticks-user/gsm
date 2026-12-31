@@ -203,7 +203,7 @@ func fakeStarRupture() int {
 		err = json.Unmarshal(b, &cfg)
 	}
 	session := filepath.Join("StarRupture", "Saved", "SaveGames", cfg["SessionName"])
-	save := filepath.Join(session, cfg["SaveGameName"])
+	save := filepath.Join(session, "AutoSave0.sav") // written whatever SaveGameName says
 	var world []byte
 	switch _, serr := os.Stat(session); {
 	case err != nil:
@@ -215,7 +215,7 @@ func fakeStarRupture() int {
 		world = []byte("new world\n")
 		os.MkdirAll(session, 0o755)
 	case cfg["LoadSavedGame"] == "true":
-		if world, err = os.ReadFile(save); err != nil {
+		if world, err = os.ReadFile(filepath.Join(session, cfg["SaveGameName"])); err != nil {
 			fmt.Println("lobby: Save game doesn't exists")
 		} else {
 			fmt.Println("loaded world", cfg["SessionName"])

@@ -73,6 +73,7 @@ wait_for 60 "the first save" test -s "$save"
 sleep 2 # the .met file beside it
 kill $rc_pid
 wait $rc_pid || true
+rc_pid=
 wait_for 60 "that server to exit" eval '! udp_listening 7799'
 rm -rf "$inst/saves/DefaultSession"
 ls -l "$inst/saves/World"

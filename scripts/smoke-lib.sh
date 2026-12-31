@@ -31,6 +31,7 @@ cleanup() {
       [ -f "$log" ] && { echo "== last lines of $log"; tail -n 60 "$log"; }
     done
   fi
+  if [ -n "${rc_pid:-}" ]; then kill "$rc_pid" 2>/dev/null; wait "$rc_pid" 2>/dev/null; fi || true # a server a script runs without gsm
   [ -x "$gsm" ] && "$gsm" --home "$home" stop --all >/dev/null 2>&1 || true
   rm -rf "$work"
   if [ $status -eq 0 ]; then echo "PASS: smoke test"; else echo "FAIL: smoke test (exit $status)" >&2; fi

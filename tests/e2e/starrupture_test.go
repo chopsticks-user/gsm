@@ -28,7 +28,7 @@ func TestStarRupture(t *testing.T) {
 	h.OK("create", "satisfactory", "factory") // the same default port
 	harness.MustContain(t, h.OK("create", "starrupture", "main"), "created main (StarRupture, port 7778)")
 	harness.MustContain(t, h.OK("create", "starrupture", "second"), "port 7779")
-	harness.MustContain(t, h.OK("game", "show", "starrupture"), "Wine", "StartNewGame, LoadSavedGame")
+	harness.MustContain(t, h.OK("game", "show", "starrupture"), "Wine", "StartNewGame, LoadSavedGame, SaveGameName")
 
 	h.OK("start", "main", "second")
 	saved("new world\n")
@@ -55,18 +55,23 @@ func TestStarRupture(t *testing.T) {
 	}
 
 	// A session folder without the named save: the server could do nothing with it.
-	if err := os.Rename(save, filepath.Join(filepath.Dir(save), "Old.sav")); err != nil {
+	old := filepath.Join(filepath.Dir(save), "Old.sav")
+	if err := os.Rename(save, old); err != nil {
 		t.Fatal(err)
 	}
 	harness.MustContain(t, h.Fails("start", "main"), "has no AutoSave0.sav")
 	if h.Status()["main"].Running {
 		t.Fatal("main runs after a refused start")
 	}
-	// Naming the save that is there fixes it.
+	// The server saves only to AutoSave0.sav, so gsm puts that name back in the config.
+	if err := os.Rename(old, save); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(cfg, []byte(strings.Replace(harness.ReadFile(t, cfg), "AutoSave0.sav", "Old.sav", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h.OK("start", "main")
-	harness.MustContain(t, h.OK("logs", "main"), "loaded world World")
+	saved("new world\nloaded\nloaded\n")
+	harness.MustContain(t, harness.ReadFile(t, cfg), `"SaveGameName": "AutoSave0.sav"`)
 	h.OK("stop", "main")
 }

@@ -162,6 +162,9 @@ func validate(g Game) error {
 				return fmt.Errorf("config text has no world key %q", k)
 			}
 		}
+		if n := g.World.SaveFile; relPath("save file", n) != nil || path.Base(n) != n || cfg[g.World.Save] != n {
+			return fmt.Errorf("world save file %q must be a file name, and the one in the config text", n)
+		}
 	}
 	if g.DefaultPort < 1 || g.DefaultPort > 65535 {
 		return fmt.Errorf("default port %d out of range", g.DefaultPort)
@@ -265,6 +268,12 @@ func TestValidateCatchesMistakes(t *testing.T) {
 		{"no world key", func(g *Game) {
 			*g = StarRupture
 			g.World = &WorldKeys{New: "nope", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName"}
+		}},
+		{"must be a file name, and", func(g *Game) {
+			*g = StarRupture
+			w := *g.World
+			w.SaveFile = "Other.sav"
+			g.World = &w
 		}},
 		{"of JSON strings", func(g *Game) { *g = StarRupture; g.ConfigText = "" }},
 		{"positive number", func(g *Game) { g.SteamAppID = "-5" }},

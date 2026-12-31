@@ -59,7 +59,7 @@ func cmdGame(e env, args []string) error {
 			fmt.Printf("port key:      %s (set to the instance's port before each start)\n", g.ConfigPortKey)
 		}
 		if w := g.World; w != nil {
-			fmt.Printf("world keys:    %s, %s (set before each start: load the saved world, or create it)\n", w.New, w.Load)
+			fmt.Printf("world keys:    %s, %s, %s (set before each start: load the saved world, or create it)\n", w.New, w.Load, w.Save)
 		}
 		return nil
 	}
@@ -272,46 +272,44 @@ func setWorld(inst instance.Instance, g game.Game) error {
 	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &cfg); err != nil {
 		return fmt.Errorf("%s: not a JSON object: %w", file, err)
 	}
-	var names [2]string
-	for i, k := range []string{w.Session, w.Save} {
-		n, _ := cfg[k].(string)
-		// One plain file name, so it can't lead out of saves/ on any OS.
-		if n == "" || strings.ContainsAny(n, `/\:*?"<>|`) || strings.HasSuffix(n, ".") || strings.TrimSpace(n) != n {
-			return fmt.Errorf("%s: %s must be a file name in quotes, not %v", file, k, cfg[k])
-		}
-		names[i] = n
+	name, _ := cfg[w.Session].(string)
+	// One plain file name, so it can't lead out of saves/ on any OS.
+	if name == "" || strings.ContainsAny(name, `/\:*?"<>|`) || strings.HasSuffix(name, ".") || strings.TrimSpace(name) != name {
+		return fmt.Errorf("%s: %s must be a folder name in quotes, not %v", file, w.Session, cfg[w.Session])
 	}
-	session, err := findFold(inst.SavesDir(), names[0])
+	session, err := findFold(inst.SavesDir(), name)
 	if err != nil {
 		return err
 	}
 	if session != "" {
-		if save, err := findFold(session, names[1]); err != nil {
+		if save, err := findFold(session, w.SaveFile); err != nil {
 			return err
 		} else if save == "" {
-			return fmt.Errorf("%s has no %s, so the server can neither load that world nor create a new one: set %s in %s to a save in that folder, or set %s to a new name",
-				session, names[1], w.Save, file, w.Session)
+			return fmt.Errorf("%s has no %s, so the server can neither load that world nor create a new one: restore a snapshot, rename the save you want to %s, or set %s in %s to a new name",
+				session, w.SaveFile, w.SaveFile, w.Session, file)
 		}
 	}
 	load := session != ""
 	return errors.Join(
 		fsutil.SetJSON(file, w.New, strconv.FormatBool(!load)),
-		fsutil.SetJSON(file, w.Load, strconv.FormatBool(load)))
+		fsutil.SetJSON(file, w.Load, strconv.FormatBool(load)),
+		fsutil.SetJSON(file, w.Save, w.SaveFile))
 }
 
-// findFold returns the path of the entry of dir called name, ignoring case as
-// Windows and Wine do, or "" if there is none.
+// findFold returns the path of the entry of dir called name, or else of one
+// that differs only in case, as Windows and Wine do; "" if there is none.
 func findFold(dir, name string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
 	}
+	found := ""
 	for _, e := range entries {
-		if strings.EqualFold(e.Name(), name) {
-			return filepath.Join(dir, e.Name()), nil
+		if e.Name() == name || found == "" && strings.EqualFold(e.Name(), name) {
+			found = filepath.Join(dir, e.Name())
 		}
 	}
-	return "", nil
+	return found, nil
 }
 
 func cmdDoctor(e env, args []string) error {

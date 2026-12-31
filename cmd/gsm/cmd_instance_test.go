@@ -118,6 +118,25 @@ func TestLinkDataHomeSaves(t *testing.T) {
 	}
 }
 
+func TestFindFold(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "World"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := findFold(dir, "world"); err != nil || got != filepath.Join(dir, "World") {
+		t.Fatalf("other case: %q, %v", got, err)
+	}
+	if got, err := findFold(dir, "none"); err != nil || got != "" {
+		t.Fatalf("missing: %q, %v", got, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "world"), 0o755); err != nil {
+		return // a filesystem that ignores case can't hold both
+	}
+	if got, err := findFold(dir, "world"); err != nil || got != filepath.Join(dir, "world") {
+		t.Fatalf("exact name beside another case: %q, %v", got, err)
+	}
+}
+
 func TestSetWorld(t *testing.T) {
 	const conf = "{\n  \"SessionName\": \"World\",\n  \"SaveGameInterval\": \"300\",\n  \"StartNewGame\": \"%s\",\n  \"LoadSavedGame\": \"%s\",\n  \"SaveGameName\": \"AutoSave0.sav\"\n}\n"
 	created, loaded := fmt.Sprintf(conf, "true", "false"), fmt.Sprintf(conf, "false", "true")
@@ -128,7 +147,7 @@ func TestSetWorld(t *testing.T) {
 		{"no save", loaded, "", created, ""},
 		{"another session", loaded, "Other/AutoSave0.sav", created, ""},
 		{"saved", created, "World/AutoSave0.sav", loaded, ""},
-		{"saved, other case", created, "world/autosave0.sav", loaded, ""},
+		{"saved in another case", created, "world/autosave0.sav", loaded, ""},
 		{"byte order mark", "\xef\xbb\xbf" + created, "World/AutoSave0.sav", "\xef\xbb\xbf" + loaded, ""},
 		{"session without the save", created, "World/Other.sav", "", "has no AutoSave0.sav"},
 		{"empty session", created, "World/", "", "has no AutoSave0.sav"},
@@ -138,7 +157,7 @@ func TestSetWorld(t *testing.T) {
 		{"session leaves saves", strings.Replace(created, "World", "../World", 1), "", "", "SessionName must be"},
 		{"parent session", strings.Replace(created, "World", "..", 1), "", "", "SessionName must be"},
 		{"empty session name", strings.Replace(created, "World", "", 1), "", "", "SessionName must be"},
-		{"save leaves its session", strings.Replace(created, "AutoSave0.sav", `..\\x.sav`, 1), "", "", "SaveGameName must be"},
+		{"another save name", strings.Replace(created, "AutoSave0.sav", "Old.sav", 1), "World/AutoSave0.sav", loaded, ""},
 		{"session not a string", strings.Replace(created, `"World"`, "5", 1), "", "", "SessionName must be"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

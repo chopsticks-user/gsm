@@ -38,11 +38,13 @@ type Launch struct {
 
 // WorldKeys are the top-level JSON keys of a server that must be told whether
 // to create its world or load the saved one, which is
-// <SavesDir>/<value of Session>/<value of Save>. All values are strings. gsm
-// sets New and Load to "true" or "false" before each start.
+// <SavesDir>/<value of Session>/<SaveFile>. All values are strings. Before
+// each start gsm sets New and Load to "true" or "false", and Save to SaveFile,
+// the only file the server saves to: with another name there, every start
+// would load that file and drop what was saved since.
 type WorldKeys struct {
-	New, Load     string
-	Session, Save string
+	New, Load, Session, Save string
+	SaveFile                 string
 }
 
 type Game struct {
@@ -236,7 +238,7 @@ var StarRupture = Game{
   "SaveGameName": "AutoSave0.sav"
 }
 `,
-	World:       &WorldKeys{New: "StartNewGame", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName"},
+	World:       &WorldKeys{New: "StartNewGame", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName", SaveFile: "AutoSave0.sav"},
 	StopTimeout: 30 * time.Second,
 	StopSignal:  syscall.SIGINT,
 }
