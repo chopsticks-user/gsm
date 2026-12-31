@@ -2,7 +2,7 @@
 
 This guide follows one user from an empty machine to two running Palworld servers, with snapshots, a restore and an update, showing each command's output and what it does. For how each step works underneath, follow the links to [architecture.md](architecture.md).
 
-gsm currently supports Palworld (Linux, Windows), Enshrouded (Linux through Wine, Windows; see [Enshrouded](#enshrouded)) and Satisfactory (Linux, Windows; see [Satisfactory](#satisfactory)). It implements `doctor`, `game`, `create`, `list`, `start`, `stop`, `restart`, `run`, `status`, `logs`, `update`, `config diff|log|commit`, `save snapshot|list|restore`, `version` and the `playit` addon. What's planned is in [roadmap.md](roadmap.md).
+gsm currently supports Palworld (Linux, Windows), Enshrouded (Linux through Wine, Windows; see [Enshrouded](#enshrouded)), Satisfactory (Linux, Windows; see [Satisfactory](#satisfactory)) and StarRupture (Linux through Wine, Windows; see [StarRupture](#starrupture)). It implements `doctor`, `game`, `create`, `list`, `start`, `stop`, `restart`, `run`, `status`, `logs`, `update`, `config diff|log|commit`, `save snapshot|list|restore`, `version` and the `playit` addon. What's planned is in [roadmap.md](roadmap.md).
 
 ## Step 0: Get gsm
 
@@ -58,6 +58,7 @@ GAME          TITLE         PLATFORMS
 palworld      Palworld      linux, windows
 enshrouded    Enshrouded    linux, windows
 satisfactory  Satisfactory  linux, windows
+starrupture   StarRupture   linux, windows
 
 $ gsm game show palworld
 name:          palworld
@@ -267,7 +268,7 @@ Until `update` has run, `start` stops with `server not installed; run: gsm updat
 - **An existing `$GSM_HOME`** is fine: snapshot objects are named by their content, so merging them can't clash, and `--keep-old-files` leaves the existing files alone. The new machine must not already have an instance with the same name.
 - **Ports** are not checked against the new machine's instances. If another instance there uses the same port, change `port` in `instance.toml` before starting (for Satisfactory, also rename its settings file: [Satisfactory](#satisfactory)).
 - **The playit env file** (`~/.config/playit/env`) is outside `$GSM_HOME`; copy it yourself if the instance uses the addon.
-- **Across OSes** snapshots and config work as they are. On Windows, use the built-in `tar` from the `%LOCALAPPDATA%\gsm` folder, and see [Enshrouded](#enshrouded) for the file symlink it needs.
+- **Across OSes** snapshots and config work as they are. On Windows, use the built-in `tar` from the `%LOCALAPPDATA%\gsm` folder, and see [Enshrouded](#enshrouded) for the file symlinks it and StarRupture need.
 
 ## Enshrouded
 
@@ -292,6 +293,19 @@ Everything above works the same for Enshrouded (`gsm create enshrouded <name>`);
 - **Config.** `config/` has the server's `.ini` files, written when it first runs. Edit them only while it's stopped: it rewrites them on exit. Most settings are in the game's Server Manager instead.
 - **Player limit.** 4 by default. Choose another at `create` with `--set players=8`, or later with `players = "8"` under `[settings]` in `instance.toml`. `MaxPlayers` in `config/Game.ini`, which other guides use, doesn't last: the server deletes that file when it exits.
 - **Download size.** About 3 GB per instance on Linux and 15 GB on Windows.
+
+## StarRupture
+
+`gsm create starrupture <name>` works like the walkthrough above; these are the differences.
+
+- **Wine on Linux.** StarRupture ships only a Windows server, so it runs through Wine as [Enshrouded](#enshrouded) does, with a prefix per instance. No display is needed. On Windows it runs natively and, like Enshrouded, needs file symlinks (Developer Mode or admin).
+- **Download size.** About 22 GB per instance.
+- **The world.** `config/DSSettings.txt` names it: `SessionName` is the world's folder in `saves/`, `SaveGameName` the file in it, and `SaveGameInterval` the seconds between autosaves (300 unless you change it). The server ships without this file, so gsm writes one at `create`. Before each start gsm sets `StartNewGame` and `LoadSavedGame`: if `saves/<SessionName>/<SaveGameName>` exists the server loads it, otherwise it creates a new world, so you never switch them by hand. To begin another world, change `SessionName`; to go back, change it back. Keep every value in quotes, as the server expects.
+- **A start that is refused.** If the world's folder exists but doesn't have the named save, the server could neither load nor create the world and would run without one. gsm stops with an error naming the missing file instead: fix `SaveGameName`, restore a snapshot, or choose a new `SessionName`.
+- **Saving.** The server saves on the autosave interval while someone plays, when a player leaves, and when a player saves. `gsm stop` ends it without a save, so have everyone leave first; anything since the last save is lost. A new world nobody has joined isn't saved at all, and the next start creates it again. The server always overwrites the same save, so older states exist only as gsm snapshots.
+- **Port.** One UDP port, the instance's (default 7777).
+- **Remote management is off.** The server can be managed over HTTP, on TCP at its game port and on TCP 30020, and by default it does so on every network interface without asking for a password to save or replace the world. gsm starts it with that turned off (`-RCWebControlDisable -RCWebInterfaceDisable`), so the game's Manage Server screen doesn't work. Everything it sets up is in `DSSettings.txt`.
+- **Passwords.** The server reads an admin password from `Password.json` and a join password from `PlayerPassword.json`, both encrypted by the game. Without the remote management the server can't make them, so if you want them, put files made elsewhere (community generators exist) into `config/`; gsm links both into the install. They then go into config history: treat the config repo as secret ([Known limitations](design.md#known-limitations)).
 
 ## Command reference
 
