@@ -103,6 +103,8 @@ func prepare(i instance.Instance) (*exec.Cmd, string, error) {
 		c.Env = append(os.Environ(), "WINEPREFIX="+i.WinePrefix())
 	}
 	if l.HomeSaves {
+		// This hides ~/.steam/sdk64/steamclient.so too. Satisfactory never looks
+		// for it; a game that does would need it in HomeDir.
 		c.Env = append(os.Environ(), homeVar(runtime.GOOS)+"="+i.HomeDir())
 	}
 	return c, repo.Head(), nil

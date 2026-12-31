@@ -28,6 +28,7 @@ api() {
 api_up() { api "$1" HealthCheck '{"ClientCustomData":""}' | grep -q healthy; }
 game_running() { api "$port" QueryServerState | grep -q '"isGameRunning":true'; }
 login() { sed -n 's/.*"authenticationToken":"\([^"]*\)".*/\1/p'; }
+tcp_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 has_world() { [ -n "$(find "$worlds" -name '*.sav' -print -quit)" ]; }
 world_hash() { (cd "$inst/saves" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
 
@@ -46,7 +47,7 @@ step "start"
 g start smoke
 wait_for 180 "the server's API on TCP $port" api_up $port
 udp_listening $port || fail "nothing listens on UDP $port"
-wait_for 10 "the log to show the reliable port" grep -q 'ReliablePort=8898' "$inst/logs/server.log"
+tcp_open 8898 || fail "the reliable port, TCP 8898, isn't open"
 [ -f "$inst/saves/ServerSettings.$port.sav" ] || fail "the server settings are not in the instance's saves"
 
 step "claim the server and create a world through its API"
@@ -86,13 +87,12 @@ g save restore smoke "$stop_id"
 
 step "start again on the restored world, without its home folder"
 rm -rf "$inst/home" # disposable: only a link to saves/ and caches
-: > "$inst/logs/server.log"
 g start smoke
 wait_for 180 "the API again" api_up $port
 token=$(api $port PasswordLogin '{"MinimumPrivilegeLevel":"Administrator","Password":"smoke"}' | login)
 [ -n "$token" ] || fail "the restored server lost its admin password"
 wait_for 180 "the restored world to run" game_running
-grep -q 'loadgame=' "$inst/logs/server.log" || fail "the server didn't load the restored world"
+api $port QueryServerState | grep -q '"activeSessionName":"smoke"' || fail "the server didn't load the restored world"
 
 step "a second instance runs beside the first, with its own ports and saves"
 g create satisfactory smoke2 --port $port | tail -n 2 | tee "$work/create2.txt"
@@ -100,6 +100,7 @@ grep -q '7788 and 8899' "$work/create2.txt" || fail "smoke2 didn't get ports 778
 g start smoke2
 token=
 wait_for 180 "smoke2's API on TCP 7788" api_up 7788
+tcp_open 8899 || fail "smoke2's reliable port, TCP 8899, isn't open"
 api_up $port || fail "smoke's API is gone since smoke2 started"
 [ -f "$home/instances/smoke2/saves/ServerSettings.7788.sav" ] || fail "smoke2's settings are not in its own saves"
 [ ! -e "$home/instances/smoke2/saves/server/manual.sav" ] || fail "smoke2 shares smoke's worlds"
