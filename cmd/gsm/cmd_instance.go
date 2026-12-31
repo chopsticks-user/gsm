@@ -40,6 +40,9 @@ func cmdGame(e env, args []string) error {
 			g.Name, g.Title, g.SteamAppID, strings.Join(g.Platforms(), ", "), g.DefaultPort)
 		fmt.Printf("args:          %s\nsettings:      %s\nstop timeout:  %s\n",
 			strings.Join(g.Args, " "), settingsLine(g), g.StopTimeout)
+		if len(g.ExtraPorts) > 0 {
+			fmt.Printf("ports used:    %s by default; the others follow the port\n", joinPorts(g.Ports(g.DefaultPort), "and"))
+		}
 		if f := g.Launch[runtime.GOOS].ConfigFile; f != "" {
 			fmt.Printf("config file:   %s\n", f)
 		}
@@ -125,15 +128,22 @@ func cmdCreate(e env, args []string) error {
 	}
 	var used []int
 	for _, i := range existing {
-		used = append(used, i.Port)
+		eg, _ := game.Get(i.Game) // an unknown game has no extra ports
+		used = append(used, eg.Ports(i.Port)...)
 	}
 	want := *port
 	if want == 0 {
 		want = g.DefaultPort
 	}
-	p := instance.NextPort(want, used)
+	p := instance.NextPort(g, want, used)
+	for _, n := range g.Ports(p) {
+		if n < 1 || n > 65535 {
+			os.Remove(dir)
+			return fmt.Errorf("port %d is out of range (1 to 65535)", n)
+		}
+	}
 	if p != want {
-		fmt.Printf("port %d is used by another instance, using %d\n", want, p)
+		fmt.Printf("port %s is used by another instance, using %s\n", joinPorts(g.Ports(want), "or"), joinPorts(g.Ports(p), "and"))
 	}
 
 	inst := instance.Instance{
@@ -152,8 +162,13 @@ func cmdCreate(e env, args []string) error {
 		os.RemoveAll(inst.Dir)
 		return err
 	}
-	fmt.Printf("created %s (%s, port %d)\nstart it with: gsm start %s\n", name, g.Title, p, name)
+	fmt.Printf("created %s (%s, port %s)\nstart it with: gsm start %s\n", name, g.Title, joinPorts(g.Ports(p), "and"), name)
 	return nil
+}
+
+// joinPorts writes ports as "7777 and 8888".
+func joinPorts(ports []int, word string) string {
+	return strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", " "+word+" "), "[]")
 }
 
 func setUpInstance(inst instance.Instance, g game.Game) error {
@@ -196,8 +211,8 @@ func setUpInstance(inst instance.Instance, g game.Game) error {
 }
 
 // linkData links config/ (or the one config file in it) and saves/ into the
-// paths the server expects, so the install stays disposable, and sets the
-// port in a config file that holds one.
+// paths the server expects, in the install or its home folder, so both stay
+// disposable, and sets the port in a config file that holds one.
 func linkData(inst instance.Instance, g game.Game) error {
 	l := g.Launch[runtime.GOOS]
 	if l.ConfigFile != "" {
@@ -213,7 +228,11 @@ func linkData(inst instance.Instance, g game.Game) error {
 	} else if err := fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigDir)), inst.ConfigDir()); err != nil {
 		return err
 	}
-	return fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.SavesDir)), inst.SavesDir())
+	base := inst.ServerDir()
+	if l.HomeSaves {
+		base = inst.HomeDir()
+	}
+	return fsutil.LinkTo(filepath.Join(base, filepath.FromSlash(l.SavesDir)), inst.SavesDir())
 }
 
 func cmdDoctor(e env, args []string) error {

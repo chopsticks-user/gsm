@@ -28,11 +28,30 @@ func TestValidName(t *testing.T) {
 }
 
 func TestNextPort(t *testing.T) {
-	if got := NextPort(8211, []int{8211, 8212, 9000}); got != 8213 {
+	if got := NextPort(game.Palworld, 8211, []int{8211, 8212, 9000}); got != 8213 {
 		t.Fatalf("got %d", got)
 	}
-	if got := NextPort(8211, nil); got != 8211 {
+	if got := NextPort(game.Palworld, 8211, nil); got != 8211 {
 		t.Fatalf("got %d", got)
+	}
+}
+
+// An extra port must be free too, whichever of the two games came first.
+func TestNextPortWithExtraPorts(t *testing.T) {
+	for _, c := range []struct {
+		g    game.Game
+		want int
+		used []int
+		got  int
+	}{
+		{game.Satisfactory, 7777, nil, 7777},
+		{game.Satisfactory, 7777, []int{7777, 8888}, 7778},
+		{game.Satisfactory, 7777, []int{8888}, 7778},
+		{game.Palworld, 8888, []int{7777, 8888}, 8889},
+	} {
+		if got := NextPort(c.g, c.want, c.used); got != c.got {
+			t.Errorf("NextPort(%s, %d, %v) = %d, want %d", c.g.Name, c.want, c.used, got, c.got)
+		}
 	}
 }
 
@@ -72,6 +91,13 @@ func TestArgValues(t *testing.T) {
 	args, err := game.Palworld.RenderArgs(got)
 	if err != nil || args[0] != "-port=8311" || args[1] != "-players=4" {
 		t.Fatalf("args %v, %v", args, err)
+	}
+}
+
+func TestArgValuesExtraPorts(t *testing.T) {
+	got := Instance{Config: Config{Port: 7780}}.ArgValues(game.Satisfactory)
+	if got["port"] != "7780" || got["reliable_port"] != "8891" {
+		t.Fatalf("got %v", got)
 	}
 }
 

@@ -102,7 +102,19 @@ func prepare(i instance.Instance) (*exec.Cmd, string, error) {
 	if l.Wine {
 		c.Env = append(os.Environ(), "WINEPREFIX="+i.WinePrefix())
 	}
+	if l.HomeSaves {
+		c.Env = append(os.Environ(), homeVar(runtime.GOOS)+"="+i.HomeDir())
+	}
 	return c, repo.Head(), nil
+}
+
+// homeVar is the variable that moves a server's home folder. Windows looks up
+// AppData\Local through USERPROFILE; setting LOCALAPPDATA doesn't move it.
+func homeVar(goos string) string {
+	if goos == "windows" {
+		return "USERPROFILE"
+	}
+	return "HOME"
 }
 
 // launchCommand returns the program and arguments that run launcher: through

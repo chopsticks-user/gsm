@@ -13,17 +13,20 @@ import (
 )
 
 // World is the folder under the saves dir where the fake Palworld server
-// saves; EnshroudedSave is the file the fake Enshrouded server saves.
+// saves; EnshroudedSave is the file the fake Enshrouded server saves, and
+// SatisfactorySave the one the fake Satisfactory server does.
 const (
-	World          = "0/TESTWORLD"
-	EnshroudedSave = "3ad85aea"
+	World            = "0/TESTWORLD"
+	EnshroudedSave   = "3ad85aea"
+	SatisfactorySave = "server/smoke_autosave_0.sav"
 )
 
 // fakeSteamcmd handles "[+@sSteamCmdForcePlatformType P] +force_install_dir
 // DIR ... +app_update ID validate" like steamcmd: it lays out a
-// Palworld-shaped Linux install or an Enshrouded-shaped Windows one, whose
-// build is $GSM_TEST_BUILD (default 100). It refuses the wrong platform for
-// either game, so a gsm that asks for the wrong build fails the test. With
+// Palworld- or Satisfactory-shaped Linux install or an Enshrouded-shaped
+// Windows one, whose build is $GSM_TEST_BUILD (default 100). It refuses the
+// wrong platform for any of them, so a gsm that asks for the wrong build
+// fails the test. With
 // $GSM_TEST_CLOBBER set it first replaces Palworld's saves link with a real
 // folder holding a stock save, as a validate restoring stock files would.
 // With $GSM_TEST_STEAMCMD_FAIL set it fails without installing anything.
@@ -90,6 +93,11 @@ func fakeSteamcmd(args []string) int {
 			"PalServer.sh":                "#!/bin/sh\nif [ -n \"$GSM_TEST_DETACH\" ]; then\n\tGSM_TEST_ROLE=server \"" + exe + "\" \"$@\" &\n\texit 0\nfi\nGSM_TEST_ROLE=server \"" + exe + "\" \"$@\"\n",
 			"DefaultPalWorldSettings.ini": "[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(ServerName=\"Default\")\n",
 		}
+	case app == "1690800" && platform == "":
+		files = map[string]string{
+			"steamapps/appmanifest_1690800.acf": manifest,
+			"FactoryServer.sh":                  "#!/bin/sh\nGSM_TEST_ROLE=server GSM_TEST_GAME=satisfactory \"" + exe + "\" \"$@\"\n",
+		}
 	case app == "2278520" && platform == "windows":
 		files = map[string]string{
 			"steamapps/appmanifest_2278520.acf": manifest,
@@ -139,6 +147,9 @@ func fakeServer() int {
 		signal.Notify(term, syscall.SIGTERM)
 	} else {
 		signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	}
+	if os.Getenv("GSM_TEST_GAME") == "satisfactory" { // saves under $HOME, like the real one
+		save = filepath.Join(os.Getenv("HOME"), ".config", "Epic", "FactoryGame", "Saved", "SaveGames", SatisfactorySave)
 	}
 	if err := os.MkdirAll(filepath.Dir(save), 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
