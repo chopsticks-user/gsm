@@ -32,6 +32,8 @@ type Launch struct {
 	// Wine runs Command, a Windows server, through Wine, and installs the
 	// game's Windows build. For games without a server for this OS.
 	Wine bool
+	// StopTimeout replaces the game's on this OS; zero keeps the game's.
+	StopTimeout time.Duration
 }
 
 // WorldKeys are the top-level JSON keys of a server that must be told whether
@@ -186,8 +188,8 @@ var Enshrouded = Game{
 
 // Satisfactory saves in the user's home folder, not in the install, and needs
 // a second port for its reliable messages, which must be free or it doesn't
-// start. It exits cleanly on SIGINT but doesn't save then; stopping while a
-// world loads took 15 s.
+// start. On Linux it exits cleanly on SIGINT, after 15 s while a world loads;
+// on Windows it hangs on the way out and has to be killed. It saves on neither.
 var Satisfactory = Game{
 	Name:       "satisfactory",
 	Title:      "Satisfactory",
@@ -195,7 +197,9 @@ var Satisfactory = Game{
 	Launch: map[string]Launch{
 		"linux": {Command: "FactoryServer.sh", ConfigDir: "FactoryGame/Saved/Config/LinuxServer", SavesDir: ".config/Epic/FactoryGame/Saved/SaveGames", HomeSaves: true},
 		// The server itself, not the FactoryServer.exe launcher, as for Palworld.
-		"windows": {Command: "Engine/Binaries/Win64/FactoryServer-Win64-Shipping-Cmd.exe", ConfigDir: "FactoryGame/Saved/Config/WindowsServer", SavesDir: "AppData/Local/FactoryGame/Saved/SaveGames", HomeSaves: true},
+		"windows": {Command: "Engine/Binaries/Win64/FactoryServer-Win64-Shipping-Cmd.exe", ConfigDir: "FactoryGame/Saved/Config/WindowsServer", SavesDir: "AppData/Local/FactoryGame/Saved/SaveGames", HomeSaves: true,
+			// Ctrl+Break ends all but one of its threads within 2 s, and that one spins forever.
+			StopTimeout: 10 * time.Second},
 	},
 	// FactoryGame names the project for the Windows exe; FactoryServer.sh adds
 	// it too, and the server accepts it twice. The player limit goes on the
@@ -267,6 +271,14 @@ func (g Game) Signal() syscall.Signal {
 		return syscall.SIGTERM
 	}
 	return g.StopSignal
+}
+
+// StopWait is how long the server on goos gets to shut down before it is killed.
+func (g Game) StopWait(goos string) time.Duration {
+	if t := g.Launch[goos].StopTimeout; t != 0 {
+		return t
+	}
+	return g.StopTimeout
 }
 
 // InstallPlatform is the steamcmd platform to force on goos: Windows for a

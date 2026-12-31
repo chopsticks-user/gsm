@@ -89,8 +89,8 @@ These follow the same design but aren't built yet. Each has an issue; which rele
 ## Known limitations
 
 - **No save flush:** a snapshot of a running server may miss recent progress. Snapshots taken on `stop` are consistent.
-- **Satisfactory doesn't save on stop:** it exits cleanly on SIGINT and Ctrl+Break but keeps only its last autosave. Asking it to save first needs its admin password, which gsm doesn't have.
 - **StarRupture doesn't save on stop:** it exits at once and keeps only its last save, and with nobody connected it never saves. Only a player or its remote management, which gsm keeps off, can make it save.
+- **Satisfactory doesn't save on stop:** it keeps only its last autosave. On Linux it exits cleanly on SIGINT; on Windows, Ctrl+Break leaves it hanging in its own exit with one spinning thread, so gsm kills it after 10 s. Asking it to save first needs its admin password, which gsm doesn't have.
 - **Graceful shutdown:** it's unverified whether Palworld saves on SIGTERM. If it doesn't, up to the last autosave interval of progress can be lost on stop.
 - **Port checks:** port assignment checks only other gsm instances, not other programs. Palworld's optional REST API defaults to port 8212, the same port a second instance gets by default.
 - **Secrets in git:** `AdminPassword` lives in `PalWorldSettings.ini`, and Enshrouded writes random passwords for its user groups into `enshrouded_server.json` on its first start; the local config repo tracks both. Satisfactory keeps its passwords in `ServerSettings.<port>.sav`, so they are in its snapshots. StarRupture's two password files, encrypted by the game, are in `config/` and so in the repo. That must be solved before remotes exist.

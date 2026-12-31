@@ -42,7 +42,7 @@ func cmdGame(e env, args []string) error {
 		fmt.Printf("name:          %s\ntitle:         %s\nsteam app:     %s\nplatforms:     %s\ndefault port:  %d\n",
 			g.Name, g.Title, g.SteamAppID, strings.Join(g.Platforms(), ", "), g.DefaultPort)
 		fmt.Printf("args:          %s\nsettings:      %s\nstop timeout:  %s\n",
-			strings.Join(g.Args, " "), settingsLine(g), g.StopTimeout)
+			strings.Join(g.Args, " "), settingsLine(g), g.StopWait(runtime.GOOS))
 		if len(g.ExtraPorts) > 0 {
 			fmt.Printf("ports used:    %s by default; the others follow the port\n", joinPorts(g.Ports(g.DefaultPort), "and"))
 		}

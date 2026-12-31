@@ -132,6 +132,9 @@ func validate(g Game) error {
 		if g.DefaultConfig != "" && l.ConfigFile != "" {
 			return fmt.Errorf("%s: a default config can only seed a config dir; a config file is created by gsm or the server", goos)
 		}
+		if g.StopWait(goos) <= 0 {
+			return fmt.Errorf("%s: stop timeout must be positive", goos)
+		}
 		if g.ConfigPortKey != "" && l.ConfigFile == "" {
 			return fmt.Errorf("%s has a config port key but no config file", goos)
 		}
@@ -173,9 +176,6 @@ func validate(g Game) error {
 		if p := g.DefaultPort + off; off == 0 || p < 1 || p > 65535 {
 			return fmt.Errorf("extra port %q at %+d from the port is out of range or the port itself", k, off)
 		}
-	}
-	if g.StopTimeout <= 0 {
-		return errors.New("stop timeout must be positive")
 	}
 	for _, a := range g.Args {
 		// A brace left after removing valid placeholders is one RenderArgs would pass through.
@@ -321,6 +321,9 @@ func TestSatisfactory(t *testing.T) {
 	}
 	if g.Supports("darwin") || !g.Launch["linux"].HomeSaves || !g.Launch["windows"].HomeSaves || g.InstallPlatform("linux") != "" {
 		t.Fatalf("launch: %+v", g.Launch)
+	}
+	if l, w := g.StopWait("linux"), g.StopWait("windows"); l != 60*time.Second || w != 10*time.Second {
+		t.Fatalf("stop waits %s on Linux, %s on Windows", l, w)
 	}
 	if got := g.Ports(7777); !slices.Equal(got, []int{7777, 8888}) {
 		t.Fatalf("ports %v", got)

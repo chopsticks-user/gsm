@@ -71,7 +71,7 @@ Games are compiled into the binary, in `internal/game`. The code that installs, 
 | Args template | `-port={port} -players={players} -useperfthreads ...` | none | `FactoryGame -Port={port} -ReliablePort={reliable_port} ...` | `-Log -Port={port} -RCWebControlDisable -RCWebInterfaceDisable` |
 | Defaults | `players=16` | none | `players=4` | none |
 | Default port | `8211` | `15637` (UDP) | `7777` (UDP and TCP), and port + 1111 (TCP) | `7777` (UDP) |
-| Stop timeout | 30s | 30s, SIGINT | 60s, SIGINT | 30s, SIGINT |
+| Stop timeout | 30s | 30s, SIGINT | 60s, SIGINT (Windows: 10s, then killed) | 30s, SIGINT |
 | Default config | `DefaultPalWorldSettings.ini`, copied to `PalWorldSettings.ini` | none (the server writes it on first start) | none (the server writes its files on first start) | gsm's own text (the server never writes one) |
 
 Paths are written with `/` and converted with `filepath.FromSlash`, so one definition works on Windows too. A game supports an OS exactly when it has a launch entry for it.
@@ -82,7 +82,7 @@ Paths are written with `/` and converted with `filepath.FromSlash`, so one defin
 
 A server that needs a config file but never creates one gets the game's `ConfigText`, written once, when the file is missing. `LinkFiles` names further files the server keeps in the install, such as password files; each gets a file symlink to `config/<file name>`, whether or not it exists yet.
 
-**World keys.** Some servers must be told whether to create their world or load a saved one, and do nothing useful when told wrong. For those, `World` names four top-level string keys in the config file: the two switches (`New`, `Load`) and the names of the session folder and the save file in `saves/`. Before each start (not on `create` or `update`) `setWorld` sets the switches to `"false"`/`"true"` if `saves/<session>/<save>` exists and to `"true"`/`"false"` if the session folder doesn't, with the same byte-preserving edit (`fsutil.SetJSON`). A session folder without the save is an error, since the server refuses both. So is a name that isn't a plain file name, which could point outside `saves/`. In either case the file is left alone. Names are compared ignoring case, as Windows and Wine do.
+**World keys.** Some servers must be told whether to create their world or load a saved one, and do nothing useful when told wrong. For those, `World` names four top-level string keys in the config file: the two switches (`New`, `Load`), the session folder in `saves/` (`Session`) and the save file in it (`Save`), plus `SaveFile`, the one file the server ever saves to. Before each start (not on `create` or `update`) `setWorld` sets the switches to `"false"`/`"true"` if `saves/<session>/<SaveFile>` exists and to `"true"`/`"false"` if the session folder doesn't, with the same byte-preserving edit (`fsutil.SetJSON`), and puts `SaveFile` back into the `Save` key: StarRupture loads whatever file that key names but always saves to `AutoSave0.sav`, so any other name would load the same old save on every start. A session folder without the save is an error, since the server refuses both. So is a session name that isn't a plain file name, which could point outside `saves/`. In either case the file is left alone. An exact name wins; otherwise names are compared ignoring case, as Windows and Wine do.
 
 **Extra ports.** A server that needs more than one port names the others in `ExtraPorts`: args placeholders with an offset from the instance's port, so nothing more is stored and one number still identifies an instance. `create` moves the port up until it and every extra port are free of all other instances' ports, extra ones included, and refuses a port that would push one past 65535.
 
@@ -295,7 +295,7 @@ The fourth row relies on a POSIX guarantee: the OS never reuses a PID while it i
 1. **Stop addons** first, so the tunnel goes down before the game.
 2. **Not running?** Print `not running`, remove a stale state file, done.
 3. **The game's stop signal to the whole group** (`kill(-pgid, sig)`: SIGTERM unless the game sets another, such as SIGINT for a server under Wine, which SIGTERM kills without saving; Ctrl+Break on Windows). Signalling only the launched PID would miss the real server. If sending the request fails, gsm warns and carries on with step 4 anyway: the request may have been delivered, and the server may be saving.
-4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout.
+4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout (a launch entry can set its own for one OS).
 5. **SIGKILL to the group** if it's still there, wait up to 10 more seconds, report `did not exit in time, killed`.
 6. **Clear `state.json`.**
 7. **Snapshot** with trigger `stop`. The server has exited, so the files are final.
