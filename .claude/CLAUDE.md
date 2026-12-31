@@ -43,7 +43,7 @@ Go is not installed globally; use the flake's dev shell (details in `docs/develo
 - Verify (scripts syntax, gofmt, go vet for Linux/Windows/macOS, race tests including the suites in `tests/`; CI runs the same): `nix develop -c scripts/verify.sh`
 - Smoke tests against the real servers (run before a release): `nix develop -c scripts/smoke-palworld.sh` (5 GB download) and `nix develop -c scripts/smoke-enshrouded.sh` (2 x 7.6 GB, needs wine)
 - Vulnerability scan (CI runs it for Linux, Windows and macOS; needs the network): `nix develop -c govulncheck -test ./...`
-- After changing Go dependencies, run `scripts/update-vendorhash.sh` (the Nix package's `vendorHash`; CI fixes it on Dependabot PRs)
+- After changing Go dependencies, run `scripts/update-vendorhash.sh` (the Nix package's `vendorHash`), on Dependabot Go PRs too
 - A stdlib vulnerability or a Dependabot `go` bump that fails CI is fixed by `nix flake update` (Dependabot doesn't update `flake.lock`)
 
 `git`, `steamcmd`, `steam-run` and `podman` are on the dev host.
