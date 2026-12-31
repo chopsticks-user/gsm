@@ -65,8 +65,9 @@ type Game struct {
 	// ConfigPortKey is the top-level JSON key in a Launch.ConfigFile that
 	// holds the port; gsm sets it to the instance's port before each start.
 	ConfigPortKey string
-	// ConfigText is written to a missing Launch.ConfigFile, for servers that
-	// need one but don't create it. Empty means the server creates it.
+	// ConfigText is written to a missing Launch.ConfigFile, or with a
+	// Launch.ConfigDir to a missing DefaultConfigName in it, for servers that
+	// don't create the file or whose defaults gsm changes. Empty means none.
 	ConfigText string
 	// World names the keys in a Launch.ConfigFile that tell the server which
 	// world to run; nil for servers that find their world themselves.
@@ -211,8 +212,14 @@ var Satisfactory = Game{
 	DefaultPort: 7777,
 	ExtraPorts:  map[string]int{"reliable_port": 1111}, // 8888, its default
 	Defaults:    map[string]string{"players": "4"},
-	StopTimeout: 60 * time.Second,
-	StopSignal:  syscall.SIGINT,
+	// The server adds its other settings to this file. It autosaves every
+	// 300 s by default; a stop loses what came after the last save.
+	ConfigText: `[/Script/FactoryGame.FGGameUserSettings]
+mFloatValues=(("FG.AutosaveInterval", 120.000000))
+`,
+	DefaultConfigName: "GameUserSettings.ini",
+	StopTimeout:       60 * time.Second,
+	StopSignal:        syscall.SIGINT,
 }
 
 // StarRupture ships only a Windows server; on Linux it runs through Wine. It
@@ -232,7 +239,7 @@ var StarRupture = Game{
 	DefaultPort: 7777,
 	ConfigText: `{
   "SessionName": "World",
-  "SaveGameInterval": "300",
+  "SaveGameInterval": "120",
   "StartNewGame": "true",
   "LoadSavedGame": "false",
   "SaveGameName": "AutoSave0.sav"

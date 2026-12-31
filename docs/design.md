@@ -48,6 +48,7 @@ gsm manages self-hosted game servers on one machine, for someone who runs a few 
 | Create or load the world | gsm decides before each start from what is in `saves/` | Leaving it to the user: a forgotten switch starts an empty lobby, and after `save restore` it would have to be flipped by hand. Passing it once at `create`: wrong again after the first save. |
 | StarRupture's remote management | Off, with no option to turn it on | On by default, as the game ships it: anyone who reaches the port could save or replace the world without a password. |
 | Saving Satisfactory and StarRupture before a stop | Not done: their own autosaves apply | Both can be told to save through an API that takes commands without a password from the same machine only (tested: `FG.DedicatedServer.AllowInsecureLocalAccess`, and StarRupture's remote management bound to 127.0.0.1). Any local program could then control the game, and so could anyone coming through a tunnel such as playit, which looks local too. |
+| Autosave interval | 120 s for new Satisfactory and StarRupture instances, since neither saves on stop | The 300 s Satisfactory ships with: more to lose. Much shorter: large worlds stutter on each save, and the autosave history covers less time. |
 | Extra ports | A fixed offset from the instance's port | A setting per port: more to store, show and check for clashes, for ports nobody needs to pick |
 | Platforms | A game supports an OS exactly when it has a launch entry for it; `create` refuses others | Pretending to support macOS for games that ship no macOS server |
 

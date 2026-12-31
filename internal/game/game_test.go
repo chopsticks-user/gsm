@@ -126,8 +126,8 @@ func validate(g Game) error {
 				names[n] = true
 			}
 		}
-		if (g.ConfigText != "" || g.World != nil) && l.ConfigFile == "" {
-			return fmt.Errorf("%s has config text or world keys but no config file", goos)
+		if g.World != nil && l.ConfigFile == "" {
+			return fmt.Errorf("%s has world keys but no config file", goos)
 		}
 		if g.DefaultConfig != "" && l.ConfigFile != "" {
 			return fmt.Errorf("%s: a default config can only seed a config dir; a config file is created by gsm or the server", goos)
@@ -143,12 +143,24 @@ func validate(g Game) error {
 			return fmt.Errorf("%s: the port reaches the server neither through {port} nor a config port key", goos)
 		}
 	}
+	if g.DefaultConfig != "" && g.ConfigText != "" {
+		return errors.New("a default config and a config text would be the same file")
+	}
+	if g.ConfigText != "" && g.DefaultConfigName == "" {
+		for _, goos := range g.Platforms() {
+			if g.Launch[goos].ConfigDir != "" {
+				return fmt.Errorf("%s: a config text for a config dir needs a file name", goos)
+			}
+		}
+	}
+	if g.DefaultConfigName != "" {
+		if n := g.DefaultConfigName; !fs.ValidPath(n) || n == "." || strings.ContainsAny(n, `/\:`) {
+			return fmt.Errorf("default config name %q must be a file name", n)
+		}
+	}
 	if g.DefaultConfig != "" {
 		if err := relPath("default config", g.DefaultConfig); err != nil {
 			return err
-		}
-		if n := g.DefaultConfigName; !fs.ValidPath(n) || n == "." || strings.ContainsAny(n, `/\:`) {
-			return fmt.Errorf("default config name %q must be a file name", n)
 		}
 	}
 	if g.World != nil {
@@ -264,7 +276,9 @@ func TestValidateCatchesMistakes(t *testing.T) {
 		{"must be a relative path", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"../p"}, SavesDir: "s"})},
 		{"linked to user data", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"s/p"}, SavesDir: "s"})},
 		{"two files would be", launch("linux", Launch{Command: "x", ConfigFile: "c.json", LinkFiles: []string{"a/c.json"}, SavesDir: "s"})},
-		{"but no config file", func(g *Game) { g.ConfigText = "x" }},
+		{"but no config file", func(g *Game) { g.World = StarRupture.World }},
+		{"would be the same file", func(g *Game) { g.ConfigText = "x" }},
+		{"needs a file name", func(g *Game) { g.DefaultConfig, g.DefaultConfigName, g.ConfigText = "", "", "x" }},
 		{"no world key", func(g *Game) {
 			*g = StarRupture
 			g.World = &WorldKeys{New: "nope", Load: "LoadSavedGame", Session: "SessionName", Save: "SaveGameName"}

@@ -60,6 +60,7 @@ wait_for 180 "the world to run" game_running
 api $port SaveGame '{"SaveName":"manual"}'
 wait_for 60 "a world save in the instance's saves" has_world
 api $port QueryServerState | grep -q '"playerLimit":6' || fail "the player limit isn't 6"
+api $port GetServerOptions | grep -q '"FG.AutosaveInterval":"120' || fail "the server doesn't autosave every 120 s"
 ls -l "$worlds"
 
 if $hold; then
@@ -76,7 +77,8 @@ g stop smoke | tee "$work/stop.txt"
 # On Windows it hangs in its own exit, so gsm kills it; the start below shows the world survives that.
 $windows || grep -q 'smoke: stopped' "$work/stop.txt" || fail "the server had to be killed"
 g status | grep 'smoke .* stopped' >/dev/null || fail "status doesn't show smoke stopped"
-[ -n "$(ls "$inst/config")" ] || fail "the server wrote no config into config/"
+grep -q 'FG.AutosaveInterval", 120' "$inst/config/GameUserSettings.ini" || fail "the server dropped the autosave interval from its config"
+[ -f "$inst/config/Engine.ini" ] || fail "the server wrote no config into config/"
 stop_id=$(g save list smoke | awk '$4 == "stop" {id = $1} END {print id}')
 [ -n "$stop_id" ] || fail "no stop snapshot"
 want=$(world_hash)

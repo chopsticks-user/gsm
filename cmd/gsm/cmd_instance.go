@@ -227,12 +227,8 @@ func linkData(inst instance.Instance, g game.Game) error {
 		if err := fsutil.LinkFileTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigFile)), file); err != nil {
 			return err
 		}
-		if g.ConfigText != "" {
-			if _, err := os.Stat(file); errors.Is(err, iofs.ErrNotExist) {
-				if err := fsutil.WriteAtomic(file, []byte(g.ConfigText), 0o644); err != nil {
-					return err
-				}
-			}
+		if err := writeConfigText(file, g.ConfigText); err != nil {
+			return err
 		}
 		if g.ConfigPortKey != "" {
 			if err := fsutil.SetJSON(file, g.ConfigPortKey, inst.Port); err != nil {
@@ -240,6 +236,8 @@ func linkData(inst instance.Instance, g game.Game) error {
 			}
 		}
 	} else if err := fsutil.LinkTo(filepath.Join(inst.ServerDir(), filepath.FromSlash(l.ConfigDir)), inst.ConfigDir()); err != nil {
+		return err
+	} else if err := writeConfigText(filepath.Join(inst.ConfigDir(), g.DefaultConfigName), g.ConfigText); err != nil {
 		return err
 	}
 	for _, f := range l.LinkFiles {
@@ -252,6 +250,18 @@ func linkData(inst instance.Instance, g game.Game) error {
 		base = inst.HomeDir()
 	}
 	return fsutil.LinkTo(filepath.Join(base, filepath.FromSlash(l.SavesDir)), inst.SavesDir())
+}
+
+// writeConfigText writes a game's ConfigText to file if it has one and the
+// file is missing.
+func writeConfigText(file, text string) error {
+	if text == "" {
+		return nil
+	}
+	if _, err := os.Stat(file); !errors.Is(err, iofs.ErrNotExist) {
+		return err
+	}
+	return fsutil.WriteAtomic(file, []byte(text), 0o644)
 }
 
 // setWorld tells a server that needs it (game.WorldKeys) to load the world its

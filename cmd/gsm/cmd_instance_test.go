@@ -211,3 +211,24 @@ func TestSetWorld(t *testing.T) {
 		})
 	}
 }
+
+// A game with a config folder gets its text in a named file there, once.
+func TestLinkDataConfigText(t *testing.T) {
+	g := game.Game{
+		Launch:     map[string]game.Launch{runtime.GOOS: {Command: "srv", ConfigDir: "cfg", SavesDir: "saves"}},
+		ConfigText: "first", DefaultConfigName: "x.ini",
+	}
+	inst := instance.Instance{Name: "main", Dir: t.TempDir()}
+	seen := filepath.Join(inst.ServerDir(), "cfg", "x.ini") // where the server reads it
+	for _, want := range []string{"first", "edited"} {
+		if err := linkData(inst, g); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(seen); err != nil || string(b) != want {
+			t.Fatalf("got %q, %v, want %q", b, err, want)
+		}
+		if err := os.WriteFile(filepath.Join(inst.ConfigDir(), "x.ini"), []byte("edited"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

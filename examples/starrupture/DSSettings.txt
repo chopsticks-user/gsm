@@ -1,6 +1,6 @@
 {
   "SessionName": "World",
-  "SaveGameInterval": "300",
+  "SaveGameInterval": "120",
   "StartNewGame": "true",
   "LoadSavedGame": "false",
   "SaveGameName": "AutoSave0.sav"
