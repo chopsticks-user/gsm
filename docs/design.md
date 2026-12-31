@@ -44,6 +44,8 @@ gsm manages self-hosted game servers on one machine, for someone who runs a few 
 | Data outside the install | Linked in: symlinks on Unix, directory junctions on Windows (no admin needed) | Copying in and out: slow and loses data on a crash. Windows symlinks: need admin or developer mode. |
 | CLI parsing | Standard library `flag`, with a helper that allows flags after positional arguments | A CLI framework: a dependency for what `flag` does |
 | Dependencies | Standard library first. Approved modules: `github.com/BurntSushi/toml` (instance.toml), `github.com/klauspost/compress` (zstd). Any other module needs approval. | |
+| Servers that save in the user's home | Each instance gets its own home folder, set through `HOME` or `USERPROFILE`, with the saves path linked to `saves/` | Linking the user's real save folder: one folder for every instance, and it may hold the user's own worlds. A system user per instance: needs root. |
+| Extra ports | A fixed offset from the instance's port | A setting per port: more to store, show and check for clashes, for ports nobody needs to pick |
 | Platforms | A game supports an OS exactly when it has a launch entry for it; `create` refuses others | Pretending to support macOS for games that ship no macOS server |
 
 ### Compared with palworld.sh
@@ -85,12 +87,13 @@ These follow the same design but aren't built yet. Each has an issue; which rele
 ## Known limitations
 
 - **No save flush:** a snapshot of a running server may miss recent progress. Snapshots taken on `stop` are consistent.
+- **Satisfactory doesn't save on stop:** it exits cleanly on SIGINT and Ctrl+Break but keeps only its last autosave. Asking it to save first needs its admin password, which gsm doesn't have.
 - **Graceful shutdown:** it's unverified whether Palworld saves on SIGTERM. If it doesn't, up to the last autosave interval of progress can be lost on stop.
 - **Port checks:** port assignment checks only other gsm instances, not other programs. Palworld's optional REST API defaults to port 8212, the same port a second instance gets by default.
-- **Secrets in git:** `AdminPassword` lives in `PalWorldSettings.ini`, and Enshrouded writes random passwords for its user groups into `enshrouded_server.json` on its first start; the local config repo tracks both. That must be solved before remotes exist.
+- **Secrets in git:** `AdminPassword` lives in `PalWorldSettings.ini`, and Enshrouded writes random passwords for its user groups into `enshrouded_server.json` on its first start; the local config repo tracks both. Satisfactory keeps its passwords in `ServerSettings.<port>.sav`, so they are in its snapshots. That must be solved before remotes exist.
 - **Snapshot growth:** nothing prunes snapshots yet, and Palworld keeps its own world backups inside `saves/`, which gsm snapshots too.
 - **Log size:** `logs/server.log` grows forever.
-- **Windows:** the unit tests run on Windows in CI, and both games pass the real-server smoke tests on a GitHub Windows Server runner (`smoke-windows.yml`, run before a release). That runner is an admin session; a desktop without admin rights or Developer Mode is untested. Games with a single config file need file symlinks there (Developer Mode or admin): a hard link, which needs neither, would split into two copies on gsm's atomic writes and git checkouts, so gsm refuses rather than fall back to one.
+- **Windows:** the unit tests run on Windows in CI, and every game passes its real-server smoke test on a GitHub Windows Server runner (`smoke-windows.yml`, run before a release). That runner is an admin session; a desktop without admin rights or Developer Mode is untested. Games with a single config file need file symlinks there (Developer Mode or admin): a hard link, which needs neither, would split into two copies on gsm's atomic writes and git checkouts, so gsm refuses rather than fall back to one.
 - **Power loss:** the folder isn't `fsync`ed after an atomic rename, so a power cut can lose the latest write (never corrupt it).
 
 ## Open questions
