@@ -239,8 +239,8 @@ func stop(e env, i instance.Instance) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: stopping (up to %s)...\n", i.Name, g.StopTimeout)
-	killed, warning, err := proc.Stop(st, g.Signal(), g.StopTimeout)
+	fmt.Printf("%s: stopping (up to %s)...\n", i.Name, g.StopWait(runtime.GOOS))
+	killed, warning, err := proc.Stop(st, g.Signal(), g.StopWait(runtime.GOOS))
 	if warning != nil {
 		fmt.Fprintf(os.Stderr, "%s: warning: %v\n", i.Name, warning)
 	}
@@ -324,8 +324,8 @@ func cmdRun(e env, args []string) error {
 	case <-done:
 		fmt.Printf("%s: server exited\n", i.Name)
 	case <-sig:
-		fmt.Printf("\n%s: stopping (up to %s)...\n", i.Name, g.StopTimeout)
-		_, warning, err := proc.Stop(st, g.Signal(), g.StopTimeout)
+		fmt.Printf("\n%s: stopping (up to %s)...\n", i.Name, g.StopWait(runtime.GOOS))
+		_, warning, err := proc.Stop(st, g.Signal(), g.StopWait(runtime.GOOS))
 		if warning != nil {
 			fmt.Fprintf(os.Stderr, "%s: warning: %v\n", i.Name, warning)
 		}

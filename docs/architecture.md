@@ -71,7 +71,7 @@ Games are compiled into the binary, in `internal/game`. The code that installs, 
 | Args template | `-port={port} -players={players} -useperfthreads ...` | none | `FactoryGame -Port={port} -ReliablePort={reliable_port} ...` |
 | Defaults | `players=16` | none | `players=4` |
 | Default port | `8211` | `15637` (UDP) | `7777` (UDP and TCP), and port + 1111 (TCP) |
-| Stop timeout | 30s | 30s, SIGINT | 60s, SIGINT |
+| Stop timeout | 30s | 30s, SIGINT | 60s, SIGINT (Windows: 10s, then killed) |
 | Default config | `DefaultPalWorldSettings.ini`, copied to `PalWorldSettings.ini` | none (the server writes it on first start) | none (the server writes its files on first start) |
 
 Paths are written with `/` and converted with `filepath.FromSlash`, so one definition works on Windows too. A game supports an OS exactly when it has a launch entry for it.
@@ -291,7 +291,7 @@ The fourth row relies on a POSIX guarantee: the OS never reuses a PID while it i
 1. **Stop addons** first, so the tunnel goes down before the game.
 2. **Not running?** Print `not running`, remove a stale state file, done.
 3. **The game's stop signal to the whole group** (`kill(-pgid, sig)`: SIGTERM unless the game sets another, such as SIGINT for a server under Wine, which SIGTERM kills without saving; Ctrl+Break on Windows). Signalling only the launched PID would miss the real server. If sending the request fails, gsm warns and carries on with step 4 anyway: the request may have been delivered, and the server may be saving.
-4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout.
+4. **Wait,** checking every 200 ms with the running check, up to the game's stop timeout (a launch entry can set its own for one OS).
 5. **SIGKILL to the group** if it's still there, wait up to 10 more seconds, report `did not exit in time, killed`.
 6. **Clear `state.json`.**
 7. **Snapshot** with trigger `stop`. The server has exited, so the files are final.
